@@ -184,6 +184,8 @@ function migrate() {
     }
     S.settings.bizSuppliersLoaded = SUP_VER;
   }
+  // jobType on estimates is optional (repair | build). Missing means Unsorted.
+  // Never write it onto existing records here — the owner tags them in the app.
 }
 function kitNote(mid) {
   const bp = TH.BEST_PRICES && TH.BEST_PRICES.models[mid];
@@ -295,8 +297,11 @@ function toCSV(rows) {
 }
 function applyAccent() {
   const a = S.settings.accent || '#19728d'; const r = document.documentElement.style;
-  r.setProperty('--accent', a); r.setProperty('--accent-d', shade(a, -0.3)); r.setProperty('--accent-l', mix(a, '#ffffff', 0.88));
-  document.querySelector('meta[name=theme-color]').content = a;
+  r.setProperty('--accent', a);
+  r.setProperty('--accent-d', shade(a, -0.25));
+  r.setProperty('--accent-l', mix(a, '#14181c', 0.78));
+  r.setProperty('--accent-t', mix(a, '#9ee7f2', 0.42));
+  document.querySelector('meta[name=theme-color]').content = '#0b0d10';
 }
 function hex(c) { c = c.replace('#', ''); return [0, 2, 4].map(i => parseInt(c.substr(i, 2), 16)); }
 function toHex(a) { return '#' + a.map(v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join(''); }
@@ -400,6 +405,20 @@ function kitStatus() {
   return TH.KIT_TARGETS.map(t => { const q = { inner: qty(t.inner), outer: qty(t.outer), seal: qty(t.seal) }; return { ...t, q, kits: Math.floor(Math.min(q.inner, q.outer, q.seal)) }; });
 }
 
+/* ---------- job type (optional, additive: missing = Unsorted) ---------- */
+const JOB_TYPES = { repair: 'Repair', build: 'New build' };
+function jobTypeOf(r) { const t = r && r.jobType; return (t === 'repair' || t === 'build') ? t : ''; }
+function jobTypeLabel(r) { const t = jobTypeOf(r); return t ? JOB_TYPES[t] : 'Unsorted'; }
+function estimatesOf(type) {
+  return S.estimates.filter(e => {
+    const t = jobTypeOf(e);
+    if (type === 'all' || !type) return true;
+    if (type === 'unsorted') return !t;
+    return t === type;
+  });
+}
+function hashQS() { return new URLSearchParams((location.hash.split('?')[1] || '')); }
+
 /* ---------- collection schemas ---------- */
 const opts = arr => arr.map(v => Array.isArray(v) ? v : [v, v]);
 const custOpts = () => [['', '— none —'], ...S.customers.map(c => [c.id, c.name])];
@@ -408,10 +427,12 @@ const COLL = {
     fields: [{ k: 'name', l: 'Name', req: 1 }, { k: 'phone', l: 'Phone', t: 'tel' }, { k: 'email', l: 'Email', t: 'email' }, { k: 'address', l: 'Address' }, { k: 'notes', l: 'Notes', t: 'textarea' }],
     title: r => r.name, sub: r => fmtPhone(r.phone) || r.email || '', sort: (a, b) => a.name.localeCompare(b.name) },
   estimates: { label: 'Estimates', one: 'Estimate', icon: '📝',
-    fields: [{ k: 'title', l: 'Job title', req: 1 }, { k: 'customerId', l: 'Customer', t: 'select', o: custOpts }, { k: 'status', l: 'Status', t: 'select', o: () => opts([['draft', 'Draft'], ['sent', 'Sent'], ['approved', 'Approved']]), d: 'draft' },
+    fields: [{ k: 'title', l: 'Job title', req: 1 }, { k: 'customerId', l: 'Customer', t: 'select', o: custOpts },
+      { k: 'jobType', l: 'Job type', t: 'select', o: () => opts([['', 'Unsorted — tag this later'], ['repair', 'Repair'], ['build', 'New build']]), hint: 'Optional. Existing estimates stay Unsorted until you tag them.' },
+      { k: 'status', l: 'Status', t: 'select', o: () => opts([['draft', 'Draft'], ['sent', 'Sent'], ['approved', 'Approved']]), d: 'draft' },
       { k: 'date', l: 'Date', t: 'date', d: today }, { k: 'details', l: 'Job details', t: 'textarea' }, { k: 'laborHours', l: 'Labor hours', t: 'number' }, { k: 'laborRate', l: 'Labor rate ($/hr)', t: 'number', d: () => S.settings.laborRate },
       { k: 'materials', l: 'Materials ($)', t: 'number' }, { k: 'other', l: 'Other ($)', t: 'number' }, { k: 'notes', l: 'Notes (not printed)', t: 'textarea' }],
-    title: r => r.title, sub: r => [custName(r.customerId), fmtDate(r.date)].filter(Boolean).join(' · '), right: r => money(estCalc(r).total), badge: r => [r.status, r.status],
+    title: r => r.title, sub: r => [custName(r.customerId), fmtDate(r.date), jobTypeLabel(r)].filter(Boolean).join(' · '), right: r => money(estCalc(r).total), badge: r => [r.status, r.status],
     calc: r => { const c = estCalc(r); return totalsTable([['Labor (' + fmtN(num(r.laborHours)) + ' hrs × ' + money(num(r.laborRate)) + ')', c.labor], ['Materials', num(r.materials)], ['Other', num(r.other)], ['Subtotal', c.subtotal], [`Tax (${S.settings.taxRate}%)`, c.tax], ['Total due', c.total, 1]]); },
     sort: (a, b) => (b.date || '').localeCompare(a.date || '') },
   costs: { label: 'Cost sheets', one: 'Cost sheet', icon: '💲',
@@ -469,17 +490,22 @@ function readForm(form, fields) {
 }
 
 /* ---------- router ---------- */
-const ROOT_TABS = { home: 'home', build: 'build', repair: 'repair', office: 'office', more: 'more' };
+const ROOT_TABS = { home: 'home', build: 'build', repair: 'repair', office: 'business', business: 'business', more: 'more' };
 /* Which side of the shop each record type lives on (drives bottom-tab highlight + list back buttons). */
-const SIDE_OF = { costs: 'build', materials: 'build', vins: 'build', sales: 'build', customers: 'repair', estimates: 'repair', leads: 'repair', notes: 'repair', inventory: 'office', receipts: 'office', mileage: 'office', suppliers: 'office' };
-const binderSide = tab => (tab === '3' || tab === '4') ? 'build' : 'office';
-function tabFor(p, a) {
-  if (ROOT_TABS[p]) return p;
+const SIDE_OF = { costs: 'build', materials: 'build', vins: 'build', sales: 'business', customers: 'repair', estimates: 'repair', leads: 'repair', notes: 'business', inventory: 'business', receipts: 'business', mileage: 'business', suppliers: 'business' };
+const binderSide = tab => (tab === '3') ? 'build' : 'business';
+function estTab(id, qs) {
+  const t = (qs && qs.get('type')) || jobTypeOf((S.estimates || []).find(x => x.id === id));
+  return t === 'build' ? 'build' : (t === 'repair' ? 'repair' : 'repair');
+}
+function tabFor(p, a, b, qs) {
+  if (ROOT_TABS[p]) return ROOT_TABS[p];
+  if ((p === 'list' || p === 'view' || p === 'edit') && a === 'estimates') return estTab(b, qs);
   if (p === 'list' || p === 'view' || p === 'edit') return SIDE_OF[a] || 'more';
   if (p === 'vinsheet') return 'build';
-  if (p === 'print' || p === 'invoice') return 'repair';
+  if (p === 'print' || p === 'invoice') return estTab(a, qs);
   if (p === 'binder') return binderSide(a || '1');
-  if (p === 'settings' || p === 'backup') return 'office';
+  if (p === 'settings' || p === 'backup') return 'business';
   return 'home';
 }
 let CUR = {};
@@ -493,16 +519,17 @@ let navCount = 0;
 async function route() {
   navCount++; CUR = { cameFromApp: navCount > 1 };
   closeModal();
-  const h = location.hash.replace(/^#\/?/, '') || 'home';
+  const h = (location.hash.replace(/^#\/?/, '') || 'home').split('?')[0];
+  const qs = hashQS();
   const [p, a, b] = h.split('/');
-  const tabKey = tabFor(p, a);
+  const tabKey = tabFor(p, a, b, qs);
   $$('#bottomnav a').forEach(x => x.classList.toggle('on', x.dataset.tab === tabKey));
   const app = $('#app'); window.scrollTo(0, 0);
   try {
     let html;
     if (p === 'home') html = pageHome();
     else if (p === 'more') html = pageMore();
-    else if (p === 'build' || p === 'repair' || p === 'office') html = pageSide(p);
+    else if (p === 'build' || p === 'repair' || p === 'business' || p === 'office') html = pageSide(p === 'office' ? 'business' : p);
     else if (p === 'list') html = a === 'vins' ? pageLedger() : a === 'sales' ? pageSales() : pageList(a);
     else if (p === 'view') html = a === 'vins' ? pageVinView(b) : a === 'sales' ? pageSaleView(b) : pageView(a, b);
     else if (p === 'edit') html = a === 'vins' ? pageVinEdit(b) : a === 'sales' ? pageSaleEdit(b) : a === 'materials' ? pageMatEdit(b) : pageEdit(a, b);
@@ -522,31 +549,44 @@ window.addEventListener('hashchange', route);
 
 /* ---------- the three sides of the shop ---------- */
 const SIDES = {
-  build: { icon: '🏗️', title: 'Trailer Building', nav: 'Building', blurb: 'Building trailers: costs, cut lists, VINs, sales and paperwork', items: () => [
+  repair: { icon: '🔧', title: 'Repair work', nav: 'Repair', blurb: 'Repair jobs, customers, and materials for repairs', items: () => [
+    ['#/edit/estimates/new?type=repair', '📝', 'New estimate', 'Start a repair job quote', ''],
+    ['#/list/estimates?type=repair', '📋', 'Estimates', 'Repair jobs, printable quotes and invoices', estimatesOf('repair').length],
+    ['#/list/customers', '👤', 'Customers', 'Customer cards and their estimates', S.customers.length],
+    ['#/list/leads', '🎯', 'Leads', 'Follow-ups', S.leads.length],
+    ['#/list/materials', '📏', 'Material list', 'Cut lists with 20/40 ft nesting — same list as New builds until jobs are split', S.materials.length]] },
+  build: { icon: '🏗️', title: 'New builds', nav: 'Builds', blurb: 'Trailer builds: cost sheets, cut lists, VIN / MCO and build stock', items: () => [
+    ['#/edit/estimates/new?type=build', '📝', 'New estimate', 'Quote a new trailer', ''],
+    ['#/list/estimates?type=build', '📋', 'Estimates', 'New-build quotes, printable quotes and invoices', estimatesOf('build').length],
     ['#/list/costs', '💲', 'Cost sheets', 'Materials + labor + overhead + markup', S.costs.length],
     ['#/binder/3', '🧮', 'Cost Worksheets', `Pricing worksheets for the ${TH.MODELS.length} trailer models`, TH.MODELS.length],
     ['#/list/materials', '📏', 'Material list', 'Cut lists with 20/40 ft nesting', S.materials.length],
     ['#/list/vins', '🔖', 'VIN Ledger', 'Every trailer VIN, in serial order', S.vins.length],
     ['#/edit/vins/new', '＋', 'New VIN', `Next serial ${pad3(S.settings.nextSerial)}, only when a trailer is built`, ''],
-    ['#/list/sales', '🤝', 'Sale records', 'Buyer, MCO, bill of sale, history', S.sales.length],
-    ['#/binder/4', '⚖️', 'VIN & Compliance rules', 'VIN scheme, check-digit checker, labels and rules', '']] },
-  repair: { icon: '🔧', title: 'Repair & Fab Jobs', nav: 'Repair', blurb: 'Daily repair and fab work: customers, estimates, quotes, invoices, leads and notes', items: () => [
-    ['#/list/customers', '👤', 'Customers', 'Customer cards and their estimates', S.customers.length],
-    ['#/list/estimates', '📝', 'Estimates', 'Jobs, printable quotes and invoices', S.estimates.length],
-    ['#/list/leads', '🎯', 'Leads', 'Follow-ups', S.leads.length],
-    ['#/list/notes', '🗒️', 'Notes', 'General shop notes', S.notes.length]] },
-  office: { icon: '📒', title: 'Shop Office', nav: 'Office', blurb: 'Back office: wholesalers, stock, receipts, mileage, shop rate, settings and backup', items: () => [
+    ['#/list/inventory', '📦', 'Build inventory', 'Shop stock — not yet split into build vs repair items', S.inventory.length]] },
+  business: { icon: '📒', title: 'Business', nav: 'Business', blurb: 'Money, sales, compliance, the rolodex and shop notes', items: () => [
+    ['#/edit/receipts/new', '🧾', 'Add receipt', 'File an expense with an optional photo', ''],
+    ['#/list/receipts', '📁', 'Expenses & receipts', 'Expenses with photos', S.receipts.length],
+    ['#/list/mileage', '🚚', 'Log mileage', 'Odometer trips', S.mileage.length],
+    ['#/list/sales', '🤝', 'Sales records', 'Buyer, MCO, bill of sale, history', S.sales.length],
+    ['#/list/notes', '🗒️', 'Notes', 'General shop notes', S.notes.length],
     ['#/binder/1', '🏭', 'Wholesalers', 'Where to buy parts and steel', S.suppliers.length],
     ['#/list/inventory', '📦', 'Shop inventory', 'Stock, reorder points, bearings', S.inventory.length],
-    ['#/list/receipts', '🧾', 'Receipts', 'Expenses with photos', S.receipts.length],
-    ['#/list/mileage', '🚚', 'Mileage', 'Odometer trips', S.mileage.length],
     ['#/binder/2', '⏱️', 'Shop Rate', 'Labor rate and the honest math', ''],
+    ['#/binder/4', '⚖️', 'VIN & Compliance rules', 'VIN scheme, check-digit checker, labels and rules', ''],
     ['#/binder/5', '📇', 'Quick Reference', 'Business IDs, website QR codes', ''],
     ['#/binder/1', '📒', 'Operations Binder', 'All five tabs: wholesalers, shop rate, worksheets, VIN & compliance, quick reference', ''],
     ['#/settings', '⚙️', 'Settings & branding', 'Shop name, phone, color, logo', ''],
     ['#/backup', '💾', 'Backup & restore', 'Export JSON + CSVs, restore', '']] }
 };
 const menuHTML = items => `<div class="list menu">${items.map(([h, i, t, s, c]) => `<a class="item" href="${h}"><span class="ic">${i}</span><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div>${c !== '' && c != null ? `<span class="right">${c}</span>` : ''}<span class="chev">›</span></a>`).join('')}</div>`;
+function tileHTML(href, icon, label, badge) {
+  return `<a class="tile" href="${href}">${badge ? `<span class="tbadge">${esc(String(badge))}</span>` : ''}<span class="ti">${icon}</span><span class="tl">${esc(label)}</span></a>`;
+}
+function tilesHTML(items) { return `<div class="tiles tiles-2">${items.map(x => tileHTML(...x)).join('')}</div>`; }
+function flowHTML(title, steps) {
+  return `<div class="flow"><div class="flow-title">${esc(title)}</div><ol class="flow-steps">${steps.map((s, i) => `<li><span class="n">${i + 1}</span>${esc(s)}</li>`).join('')}</ol></div>`;
+}
 function ledgerCardHTML() {
   const st = S.settings;
   const v = S.vins; const cnt = k => v.filter(x => x.status === k).length;
@@ -554,7 +594,7 @@ function ledgerCardHTML() {
   return `
   <div class="card" id="ledgerCard" style="border:2px solid var(--accent)">
     <div class="row"><div><div style="font-weight:800;font-size:18px">🔖 VIN Ledger</div><div class="small muted">One record per trailer, strict serial order</div></div>
-      <div style="flex:none;text-align:right"><div class="small muted">Next serial</div><div style="font-size:24px;font-weight:800;color:var(--accent-d)">${pad3(st.nextSerial)}</div></div></div>
+      <div style="flex:none;text-align:right"><div class="small muted">Next serial</div><div style="font-size:24px;font-weight:800;color:var(--accent-t)">${pad3(st.nextSerial)}</div></div></div>
     <div class="row small" style="margin:10px 0;gap:6px;flex-wrap:wrap">${Object.entries(STATUS).map(([k, l]) => `<span class="badge ${k === 'void' ? 'low' : 'accent'}">${l} ${cnt(k)}</span>`).join('')}</div>
     ${recent.length ? `<div class="list">${recent.map(vinItem).join('')}</div>` : `<div class="small muted">No VINs yet. The first trailer gets serial 001.</div>`}
     <div class="btns"><a class="btn" href="#/edit/vins/new">＋ New VIN</a><a class="btn sec" href="#/list/vins">Open ledger</a></div>
@@ -564,27 +604,116 @@ function ledgerCardHTML() {
 }
 function pageSide(key) {
   const sd = SIDES[key]; setTop(sd.title, null);
-  return `<p class="muted" style="margin:4px 4px 8px">${esc(sd.blurb)}</p>${key === 'build' ? ledgerCardHTML() : ''}${menuHTML(sd.items())}`;
+  return `<p class="muted side-blurb">${esc(sd.blurb)}</p>${key === 'build' ? ledgerCardHTML() : ''}${menuHTML(sd.items())}`;
 }
 
 /* ---------- Home ---------- */
+function recentEstHTML(type, heading) {
+  const list = [...estimatesOf(type)].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 3);
+  const card = e => {
+    const c = estCalc(e);
+    const photo = (e.photos || [])[0];
+    const thumb = photo ? `<img data-pid="${esc(photo)}" alt="">` : `<div class="ph-ph"></div>`;
+    const stLabel = e.status === 'approved' ? 'Approved · incl. tax' : (e.status === 'sent' ? 'Sent' : 'Draft');
+    const stClass = e.status === 'approved' ? 'ok-t' : 'muted';
+    const who = [custName(e.customerId), e.invoiceNo ? e.invoiceNo : fmtDate(e.date)].filter(Boolean).join(' · ');
+    return `<a class="est-card" href="#/view/estimates/${e.id}"><div class="est-thumb">${thumb}</div><div class="grow"><div class="t">${esc(e.title)}</div><div class="s">${esc(who)}</div></div><div class="est-right"><div class="amt">${money(c.total)}</div><div class="${stClass}">${esc(stLabel)}</div></div></a>`;
+  };
+  const empty = type === 'repair' ? 'No repair estimates yet.' : (type === 'build' ? 'No new-build estimates yet.' : 'No estimates yet.');
+  return `<div class="row sec-line"><h2>${esc(heading || 'Recent estimates')}</h2><a class="view-all" href="#/list/estimates?type=${esc(type)}">View all</a></div>
+    ${list.length ? list.map(card).join('') : `<div class="card muted">${esc(empty)}</div>`}`;
+}
+function unsortedEstBanner() {
+  const n = estimatesOf('unsorted').length;
+  if (!n) return '';
+  const pl = n === 1 ? 'estimate isn\'t' : 'estimates aren\'t';
+  return `<a class="alert info" id="unsortedBanner" style="display:block;text-decoration:none" href="#/list/estimates?type=unsorted">🏷 <b>${n}</b> ${pl} tagged yet. Tap to tag as Repair or New build.</a>`;
+}
+function glanceHTML() {
+  const open = S.estimates.filter(e => e.status !== 'approved').length;
+  const recTot = S.receipts.reduce((a, r) => a + num(r.amount), 0);
+  const milesTot = S.mileage.reduce((a, r) => a + miles(r), 0);
+  const low = S.inventory.filter(isLow).length;
+  const cell = (n, l, href, alert) => `<a class="stat" href="${href}"><div class="stat-n${alert ? ' alertn' : ''}">${n}</div><div class="stat-l">${esc(l)}</div><div class="stat-go">View</div></a>`;
+  return `<h2 class="big" style="font-size:22px">At a glance</h2><div class="stats">
+    ${cell(open, 'Open estimates', '#/list/estimates')}
+    ${cell(money(recTot), 'Receipts filed', '#/list/receipts')}
+    ${cell(fmtN(milesTot), 'Business miles', '#/list/mileage')}
+    ${cell(low, 'Stock alerts', '#/list/inventory', low > 0)}
+  </div>`;
+}
 function pageHome() {
-  setTop(S.settings.shopName || 'Third Hand', null, `<button class="icon-btn" onclick="go('#/settings')" aria-label="Settings">⚙︎</button>`);
+  setTop(S.settings.shopName || 'Third Hand', null, `<button class="icon-btn circle" id="homeMenu" aria-label="Menu">⋯</button>`);
   const st = S.settings; const low = S.inventory.filter(isLow);
   const backupDays = st.lastBackup ? Math.floor((Date.now() - new Date(st.lastBackup)) / 864e5) : null;
-  const openEst = S.estimates.filter(e => e.status !== 'approved').length;
-  const pl = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  const facts = {
-    build: `Next VIN serial <b>${pad3(st.nextSerial)}</b> · ${S.vins.length} in VIN Ledger · ${pl(S.costs.length, 'cost sheet')} · ${pl(S.sales.length, 'sale')}`,
-    repair: `<b>${openEst}</b> open ${openEst === 1 ? 'estimate' : 'estimates'} · ${pl(S.customers.length, 'customer')} · ${pl(S.leads.length, 'lead')}`,
-    office: `${low.length ? `<b>${low.length}</b> low-stock ${low.length === 1 ? 'item' : 'items'}` : 'Stock OK'} · ${pl(S.receipts.length, 'receipt')} · ${pl(S.suppliers.length, 'wholesaler')}`
+  CUR.after = () => {
+    const b = $('#homeMenu');
+    if (b) b.onclick = () => {
+      sheet(`<div class="list menu">
+        <a class="item" href="#/settings"><span class="ic">⚙️</span><div class="grow"><div class="t">Settings &amp; branding</div></div><span class="chev">›</span></a>
+        <a class="item" href="#/backup"><span class="ic">💾</span><div class="grow"><div class="t">Backup &amp; restore</div></div><span class="chev">›</span></a>
+        <a class="item" href="#/binder/5"><span class="ic">📇</span><div class="grow"><div class="t">Quick Reference</div></div><span class="chev">›</span></a>
+        <a class="item" href="#/more"><span class="ic">☰</span><div class="grow"><div class="t">All tools</div></div><span class="chev">›</span></a>
+      </div>`);
+    };
   };
   return `
-  <div class="hero">${logoHTML()}<div><div class="name">${esc(st.shopName)}</div><div class="muted small">${esc(st.tagline || '')}</div><div class="small">${esc(fmtPhone(st.phone))} · ${esc(st.email)}</div></div></div>
-  ${low.length ? `<a class="alert bad" style="display:block;text-decoration:none;color:inherit" href="#/list/inventory">⚠️ <b>Low stock:</b> ${low.map(i => esc(i.name)).join(', ')}</a>` : ''}
-  ${backupDays === null || backupDays >= 7 ? `<a class="alert warn" style="display:block;text-decoration:none;color:inherit" href="#/backup">💾 ${backupDays === null ? 'No backup made on this phone yet.' : `Last backup ${backupDays} days ago.`} Tap to back up.</a>` : ''}
-  ${Object.entries(SIDES).map(([k, sd]) => `<a class="card" id="side-${k}" href="#/${k}" style="display:block;text-decoration:none;color:inherit;border:2px solid var(--accent)">
-    <div class="row"><span style="flex:none;font-size:34px">${sd.icon}</span><div><div style="font-weight:800;font-size:18px">${sd.title}</div><div class="small muted">${esc(sd.blurb)}</div><div class="small" style="margin-top:6px">${facts[k]}</div></div><span class="chev" style="flex:none;color:#a6b2b7;font-size:22px">›</span></div></a>`).join('')}
+  <div class="home-brand">${logoHTML('Round')}<div><div class="name">${esc(st.shopName || 'Third Hand Fab & Welding')}</div><div class="muted small">${esc(st.tagline || 'Third Hand Fab & Welding')}</div></div></div>
+  ${low.length ? `<a class="alert bad" style="display:block;text-decoration:none" href="#/list/inventory">⚠️ <b>Low stock:</b> ${low.map(i => esc(i.name)).join(', ')}</a>` : ''}
+  ${backupDays === null || backupDays >= 7 ? `<a class="alert warn" style="display:block;text-decoration:none" href="#/backup">💾 ${backupDays === null ? 'No backup made on this phone yet.' : `Last backup ${backupDays} days ago.`} Tap to back up.</a>` : ''}
+  ${unsortedEstBanner()}
+
+  <section class="sec">
+    <h2>Repair work</h2>
+    <p class="sec-sub">Jobs, customers &amp; repair materials</p>
+    ${flowHTML('How a repair flows', ['Lead', 'Estimate', 'Material list', 'Do the job', 'File receipts'])}
+    <a class="btn block" href="#/edit/estimates/new?type=repair">＋ New estimate</a>
+    ${tilesHTML([
+      ['#/edit/estimates/new?type=repair', '📝', 'New estimate'],
+      ['#/list/estimates?type=repair', '📋', 'Estimates'],
+      ['#/list/customers', '👤', 'Customers'],
+      ['#/list/leads', '🎯', 'Leads'],
+      ['#/list/materials', '📏', 'Material list']
+    ])}
+    ${recentEstHTML('repair', 'Recent repair estimates')}
+  </section>
+
+  <section class="sec">
+    <h2>New builds</h2>
+    <p class="sec-sub">Trailer builds, cost, VIN &amp; MCO</p>
+    ${flowHTML('How a new build flows', ['Estimate', 'Cost & material lists', 'Build the trailer', 'Sale + VIN / MCO', 'File receipts'])}
+    <a class="btn block" href="#/edit/estimates/new?type=build">＋ New estimate</a>
+    ${tilesHTML([
+      ['#/edit/estimates/new?type=build', '📝', 'New estimate'],
+      ['#/list/estimates?type=build', '📋', 'Estimates'],
+      ['#/list/costs', '💲', 'Cost sheet'],
+      ['#/binder/3', '🧮', 'Cost Worksheets'],
+      ['#/list/materials', '📏', 'Material list'],
+      ['#/list/vins', '🔖', 'VIN Ledger'],
+      ['#/edit/vins/new', '＋', 'New VIN'],
+      ['#/list/inventory', '📦', 'Build inventory', low.length || null]
+    ])}
+    ${recentEstHTML('build', 'Recent new-build estimates')}
+    <p class="small muted" style="margin:10px 4px 0">Next VIN serial <b>${pad3(st.nextSerial)}</b> · ${S.vins.length} in the ledger · ${S.costs.length} cost sheet${S.costs.length === 1 ? '' : 's'}</p>
+  </section>
+
+  <section class="sec">
+    <h2>Business</h2>
+    <p class="sec-sub">Spend, travel, getting paid &amp; compliance</p>
+    <a class="btn block" href="#/edit/receipts/new">＋ Add receipt</a>
+    ${tilesHTML([
+      ['#/edit/receipts/new', '🧾', 'Add receipt'],
+      ['#/list/mileage', '🚚', 'Log mileage'],
+      ['#/list/receipts', '📁', 'Expenses'],
+      ['#/list/sales', '🤝', 'Sales records'],
+      ['#/list/notes', '🗒️', 'Notes'],
+      ['#/binder/1', '📒', 'Rolodex'],
+      ['#/binder/4', '⚖️', 'Compliance'],
+      ['#/list/inventory', '📦', 'Inventory', low.length || null]
+    ])}
+    ${glanceHTML()}
+  </section>
+
   <p class="small muted center" style="margin-top:20px">Third Hand Fab &amp; Welding · test build · data stays on this phone</p>`;
 }
 function pageMore() {
@@ -599,26 +728,47 @@ function itemHTML(coll, r) {
 }
 function pageList(coll) {
   const c = COLL[coll]; if (!c) return pageHome();
-  setTop(c.label, '#/' + (SIDE_OF[coll] || 'more'));
+  const listType = (coll === 'estimates' && ['repair', 'build', 'unsorted'].includes(hashQS().get('type'))) ? hashQS().get('type') : '';
+  const listBack = coll === 'estimates' ? (listType === 'build' ? '#/build' : '#/repair') : ('#/' + (SIDE_OF[coll] || 'more'));
+  setTop(c.label, listBack);
   let recs = [...S[coll]]; if (c.sort) recs.sort(c.sort);
   let head = '';
-  if (coll === 'estimates') head = `<div class="seg" id="estSeg">${['all', 'draft', 'sent', 'approved'].map(s => `<button data-s="${s}" class="${s === 'all' ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`;
+  if (coll === 'estimates') {
+    const typ = listType || 'all';
+    head = `<div class="seg" id="estTypeSeg">${[['all', 'All'], ['repair', 'Repair'], ['build', 'Builds'], ['unsorted', 'Unsorted']].map(([k, l]) => `<button data-t="${k}" class="${k === typ ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="seg" id="estSeg">${['all', 'draft', 'sent', 'approved'].map(s => `<button data-s="${s}" class="${s === 'all' ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`;
+  }
   if (coll === 'receipts') head = `<div class="card tight row"><div>Total filed</div><div style="text-align:right;font-weight:800">${money(S.receipts.reduce((a, r) => a + num(r.amount), 0))}</div></div>`;
   if (coll === 'mileage') head = `<div class="card tight row"><div>Total business miles</div><div style="text-align:right;font-weight:800">${fmtN(S.mileage.reduce((a, r) => a + miles(r), 0))}</div></div>`;
   if (coll === 'inventory') head = inventoryHead();
+  const newHref = coll === 'estimates' && listType && listType !== 'unsorted' ? `#/edit/estimates/new?type=${listType}` : `#/edit/${coll}/new`;
   CUR.after = () => {
-    const box = $('#q'), seg = $('#estSeg'); let status = 'all';
-    const draw = () => { const q = (box.value || '').toLowerCase(); $('#listBox').innerHTML = recs.filter(r => (status === 'all' || r.status === status) && JSON.stringify(r).toLowerCase().includes(q)).map(r => itemHTML(coll, r)).join('') || `<div class="card muted center">Nothing here yet. Tap ＋ to add one.</div>`; };
-    box.oninput = draw; if (seg) seg.onclick = e => { const bt = e.target.closest('button'); if (!bt) return; status = bt.dataset.s; $$('#estSeg button').forEach(x => x.classList.toggle('on', x === bt)); draw(); };
+    const box = $('#q'), seg = $('#estSeg'), typSeg = $('#estTypeSeg'); let status = 'all'; let jobT = listType || 'all';
+    const draw = () => {
+      const q = (box.value || '').toLowerCase();
+      const shown = recs.filter(r => {
+        if (status !== 'all' && r.status !== status) return false;
+        if (coll === 'estimates') {
+          if (jobT === 'repair' || jobT === 'build') { if (jobTypeOf(r) !== jobT) return false; }
+          else if (jobT === 'unsorted') { if (jobTypeOf(r)) return false; }
+        }
+        return JSON.stringify(r).toLowerCase().includes(q);
+      });
+      const empty = coll === 'estimates' && jobT === 'unsorted' ? 'Nothing untagged. New estimates can be tagged when you create them.' : 'Nothing here yet. Tap ＋ to add one.';
+      $('#listBox').innerHTML = shown.map(r => itemHTML(coll, r)).join('') || `<div class="card muted center">${empty}</div>`;
+    };
+    box.oninput = draw;
+    if (seg) seg.onclick = e => { const bt = e.target.closest('button'); if (!bt) return; status = bt.dataset.s; $$('#estSeg button').forEach(x => x.classList.toggle('on', x === bt)); draw(); };
+    if (typSeg) typSeg.onclick = e => { const bt = e.target.closest('button'); if (!bt) return; jobT = bt.dataset.t; $$('#estTypeSeg button').forEach(x => x.classList.toggle('on', x === bt)); draw(); };
     draw();
   };
-  return `${head}<input id="q" class="search" type="search" placeholder="Search ${c.label.toLowerCase()}…"><div class="list" id="listBox"></div><a class="fab" href="#/edit/${coll}/new" aria-label="Add">＋</a>`;
+  return `${head}<input id="q" class="search" type="search" placeholder="Search ${c.label.toLowerCase()}…"><div class="list" id="listBox"></div><a class="fab" href="${newHref}" aria-label="Add">＋</a>`;
 }
 function pageView(coll, id) {
   const c = COLL[coll]; const r = S[coll].find(x => x.id === id); if (!r) { setTop(c.label, '#/list/' + coll); return `<div class="card">Record not found.</div>`; }
   setTop(c.one, c.back || '#/list/' + coll, `<button class="icon-btn" onclick="go('#/edit/${coll}/${id}')">Edit</button>`);
   const fields = c.fields || [];
-  const kv = fields.filter(f => r[f.k] !== '' && r[f.k] != null).map(f => {
+  let kv = fields.filter(f => r[f.k] !== '' && r[f.k] != null && f.k !== 'jobType').map(f => {
     let v = r[f.k];
     if (f.t === 'select') v = (f.o().find(o => String(o[0]) === String(v)) || [, v])[1];
     if (f.t === 'date') v = fmtDate(v);
@@ -628,8 +778,11 @@ function pageView(coll, id) {
     else v = `<span class="pre">${esc(v)}</span>`;
     return `<dt>${esc(f.l.replace(/ \(.*\)/, ''))}</dt><dd>${v}</dd>`;
   }).join('');
+  if (coll === 'estimates') kv = `<dt>Job type</dt><dd>${esc(jobTypeLabel(r))}</dd>` + kv;
   let extra = '';
   if (c.calc) extra += `<div class="card">${c.calc(r)}</div>`;
+  if (coll === 'estimates' && !jobTypeOf(r)) extra = `<div class="alert info" id="tagTypeBox">This estimate is <b>Unsorted</b> — it was saved before job types, or hasn't been tagged. Which kind of job is it?
+    <div class="btns" style="margin:10px 0 0"><button type="button" class="btn" id="tagRepair">Repair</button><button type="button" class="btn sec" id="tagBuild">New build</button></div></div>` + extra;
   if (coll === 'estimates') extra += photoBlock(r, 'estimates', true) + `<div class="btns"><a class="btn" href="#/print/${r.id}">🖨️ Printable quote</a><a class="btn" href="#/invoice/${r.id}">🧾 Printable invoice${r.invoiceNo ? ' · ' + esc(r.invoiceNo) : ''}</a></div>`;
   if (coll === 'receipts') extra += photoBlock(r, 'receipts', false);
   if (coll === 'inventory') extra += inventoryExtra(r);
@@ -638,6 +791,8 @@ function pageView(coll, id) {
   if (coll === 'materials') extra += matView(r);
   CUR.after = () => {
     bindPhotoBlock(r, coll);
+    const tag = async type => { r.jobType = type; await save(); toast('Tagged as ' + JOB_TYPES[type]); route(); };
+    const tr = $('#tagRepair'), tb = $('#tagBuild'); if (tr) tr.onclick = () => tag('repair'); if (tb) tb.onclick = () => tag('build');
     const tc = $('#toCust'); if (tc) tc.onclick = async () => { const cu = { id: uid('c'), name: r.name, phone: r.phone, email: r.email, address: '', notes: r.notes || '', created: today() }; S.customers.push(cu); r.status = 'Won'; await save(); toast('Customer created'); go('#/view/customers/' + cu.id); };
     if (coll === 'inventory') bindInventory(r);
     $('#delBtn').onclick = async () => { if (await confirmBox(`Delete this ${c.one.toLowerCase()}? This can't be undone.`)) { await deleteRecord(coll, r); toast('Deleted'); go(c.back || '#/list/' + coll); } };
@@ -653,7 +808,14 @@ function pageEdit(coll, id) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   const r = isNew ? {} : S[coll].find(x => x.id === id); if (!r) return `<div class="card">Record not found.</div>`;
   setTop((isNew ? 'New ' : 'Edit ') + c.one.toLowerCase(), isNew ? (c.back || '#/list/' + coll) : `#/view/${coll}/${id}`);
-  const val = f => isNew ? (f.k === 'customerId' && qs.get('c') ? qs.get('c') : typeof f.d === 'function' ? f.d() : (f.d ?? '')) : r[f.k];
+  const val = f => {
+    if (isNew) {
+      if (f.k === 'customerId' && qs.get('c')) return qs.get('c');
+      if (f.k === 'jobType' && (qs.get('type') === 'repair' || qs.get('type') === 'build')) return qs.get('type');
+      return typeof f.d === 'function' ? f.d() : (f.d ?? '');
+    }
+    return r[f.k];
+  };
   let pre = '';
   if (coll === 'inventory') pre = `<label class="f"><span>Stock pull-down</span><select id="pull"><option value="">— pick to fill name &amp; category —</option><optgroup label="Trailer bearings">${TH.BEARINGS.map(b => `<option value="${esc(b.num)}">${esc(b.label)} — ${esc(b.use)}</option>`).join('')}</optgroup></select><div class="small muted" style="margin-top:4px">Picking one fills in the name and the Bearings category — then enter how many you have on hand.</div></label>`;
   const calcBox = c.calc ? `<div class="calc" id="calcBox"></div>` : '';
@@ -669,9 +831,10 @@ function pageEdit(coll, id) {
       const miss = c.fields.find(f => f.req && !o[f.k]); if (miss) return toast(miss.l + ' is required');
       const err = c.validate && c.validate(o); if (err) return toast(err);
       if (form.dataset.bearing) o.bearing = form.dataset.bearing;
+      if (coll === 'estimates' && !o.jobType) delete o.jobType;
       let rec;
       if (isNew) { rec = { id: uid(coll[0]), created: today(), ...o }; if (coll === 'estimates') { rec.photos = []; } if (coll === 'inventory') rec.usage = []; S[coll].push(rec); }
-      else { rec = Object.assign(r, o); }
+      else { rec = Object.assign(r, o); if (coll === 'estimates' && !o.jobType) delete rec.jobType; }
       await save(); toast('Saved'); location.replace(`#/view/${coll}/${rec.id}`);
     };
   };
