@@ -1,6 +1,6 @@
 // Third Hand service worker — offline app shell.
 // Bump VERSION on every app update so phones pick up the new files.
-const VERSION = 'th-v1.8.0';
+const VERSION = 'th-v1.8.1';
 const SHELL = [
   './', './index.html', './styles.css', './data.js', './app.js', './manifest.json', './qr-website-logo.png', './qr-website.png',
   './icon-192.png', './icon-512.png', './maskable-512.png',

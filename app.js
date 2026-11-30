@@ -26,12 +26,27 @@ function applyPrivateFill(data) {
   }
   return { filled, kept };
 }
+function pickPrivateFill(after) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json,.json';
+  i.onchange = async () => {
+    try {
+      const r = applyPrivateFill(JSON.parse(await i.files[0].text())); await save();
+      LAST_FILL = `Filled ${r.filled} field${r.filled === 1 ? '' : 's'}. Kept ${r.kept} you already had.`; toast(LAST_FILL, 4000); (after || route)();
+    } catch (e) { toast('Load failed: ' + e.message, 4000); }
+  };
+  i.click();
+}
+const vinSetupHTML = () => `<div class="alert info"><b>VIN builder needs your WMI, WMI suffix and plant letter.</b> Since v1.6.0 these stay on this phone only (not in the public app code). Load your private info file once and the full VIN fills in again from the trailer size.<div class="btns"><button type="button" class="btn sm vinFillBtn">📂 Load private info file</button><a class="btn sec sm" href="#/settings">Type them in Settings</a></div></div>`;
+const wireVinFill = () => $$('.vinFillBtn').forEach(b => b.onclick = () => pickPrivateFill());
 const taxOf = (amt) => Math.round(num(amt) * (num(S.settings.taxRate) / 100) * 100) / 100;
 /* Private business numbers live only in this phone's Settings (v1.6.0); the public code carries none of them. */
 const bizVal = k => String((S.settings || {})[k] ?? '').trim();
 const NOT_ENTERED = 'Not entered — add it in <a href="#/settings">Settings</a>';
 const nv = k => bizVal(k) ? esc(bizVal(k)) : NOT_ENTERED;
-const vinIds = () => ({ wmi: bizVal('wmi').toUpperCase(), suffix: bizVal('wmiSuffix'), plant: bizVal('plantCode').toUpperCase() });
+const vinIdsSaved = () => ({ wmi: bizVal('wmi').toUpperCase(), suffix: bizVal('wmiSuffix'), plant: bizVal('plantCode').toUpperCase() });
+// v1.8.1: if Settings are blank, read the IDs from a VIN already in this phone's ledger (memory only, nothing is saved or changed).
+const vinIdsFromLedger = () => { const v = ((S && S.vins) || []).filter(x => x.status !== 'void' && vinValid(x.vin)).sort((a, b) => (b.serial || 0) - (a.serial || 0))[0]; if (!v) return null; const t = String(v.vin).toUpperCase(); return { wmi: t.slice(0, 3), suffix: t.slice(11, 14), plant: t[10] }; };
+const vinIds = () => { const s = vinIdsSaved(); if (s.wmi && s.suffix && s.plant) return s; const l = vinIdsFromLedger(); return l ? { wmi: s.wmi || l.wmi, suffix: s.suffix || l.suffix, plant: s.plant || l.plant } : s; };
 const vinIdsSet = () => { const v = vinIds(); return /^[A-HJ-NPR-Z0-9]{3}$/.test(v.wmi) && /^[A-HJ-NPR-Z0-9]{3}$/.test(v.suffix) && /^[A-HJ-NPR-Z0-9]$/.test(v.plant); };
 const plantTxt = code => { const c = code || vinIds().plant; const city = bizVal('plantCity'); return c ? c + (city ? ' — ' + city : '') : ''; };
 
@@ -334,6 +349,10 @@ function buildVin({ body, hitch, len, axles, year, serial }) {
   const base = id.wmi + body + hitch + len + axles + '0' + year + id.plant + id.suffix + pad3(serial);
   const c = vinCheckDigit(base); return c === null ? null : base.slice(0, 8) + c + base.slice(9);
 }
+function vinPartialHTML(c) {
+  const d = (c.body || '?') + (c.hitch || '?') + (c.len || '??') + (c.axles || '?');
+  return `<span class="p-wmi">???</span><span class="p-desc">${esc(d)}</span><span class="p-chk">?</span><span class="p-yr">${esc(c.year || '?')}</span><span class="p-pl">?</span><span class="p-wmi">???</span><span class="p-ser">${pad3(S.settings.nextSerial)}</span>`;
+}
 function vinHTML(v) {
   if (!v) return '<span class="muted">— pick all codes —</span>';
   const p = (a, b, cls) => `<span class="${cls}">${v.slice(a, b)}</span>`;
@@ -544,7 +563,7 @@ async function route() {
     else if (p === 'vinsheet') html = pageVinSheet(a);
     else html = pageHome();
     app.innerHTML = html;
-    if (CUR.after) CUR.after();
+    if (CUR.after) CUR.after(); wireVinFill();
     hydratePhotos();
   } catch (e) { console.error(e); app.innerHTML = `<div class="alert bad">Something went wrong: ${esc(e.message)}</div><a class="btn" href="#/home">Home</a>`; }
 }
@@ -696,6 +715,7 @@ function pageHome() {
       ['#/edit/vins/new', '＋', 'New VIN'],
       ['#/list/inventory', '📦', 'Build inventory', low.length || null]
     ])}
+    ${vinIdsSet() ? '' : vinSetupHTML()}
     ${recentEstHTML('build', 'Recent new-build estimates')}
     <p class="small muted" style="margin:10px 4px 0">Next VIN serial <b>${pad3(st.nextSerial)}</b> · ${S.vins.length} in the ledger · ${S.costs.length} cost sheet${S.costs.length === 1 ? '' : 's'}</p>
   </section>
@@ -1109,7 +1129,7 @@ function pageLedger() {
     $('#csvBtn').onclick = exportLedgerCSV;
     $('#q').oninput = e => { const q = e.target.value.toLowerCase(); $('#listBox').innerHTML = recs.filter(v => JSON.stringify(v).toLowerCase().includes(q)).map(vinItem).join(''); };
   };
-  return `<div class="card"><div class="row"><div><div class="small muted">Next serial (auto)</div><div style="font-size:26px;font-weight:800;color:var(--accent-d)">${pad3(S.settings.nextSerial)}</div></div><a class="btn" href="#/edit/vins/new" style="flex:none">＋ New VIN</a></div>
+  return `${vinIdsSet() ? '' : vinSetupHTML()}<div class="card"><div class="row"><div><div class="small muted">Next serial (auto)</div><div style="font-size:26px;font-weight:800;color:var(--accent-d)">${pad3(S.settings.nextSerial)}</div></div><a class="btn" href="#/edit/vins/new" style="flex:none">＋ New VIN</a></div>
     <div class="small" style="margin-top:8px">${ledgerCheck()}</div>
     <div class="small muted" style="margin-top:6px">Serials are never skipped, reused, or renumbered. A mistake gets voided — it stays here marked VOID.</div>
     <div class="btns"><button class="btn sec sm" id="csvBtn">⬇ Export ledger CSV</button><a class="btn sec sm" href="#/list/sales">🤝 Sale records</a><a class="btn sec sm" href="#/binder/4">VIN rules</a></div></div>
@@ -1121,7 +1141,7 @@ function vinBuilderHTML(sel, serial, locked, vin) {
   const s = (k, o, lbl) => `<label class="f"><span>${lbl}</span><select data-code="${k}" ${locked ? 'disabled' : ''}><option value="">— pick —</option>${o.map(([v, l]) => `<option value="${v}" ${sel[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
   return `<div class="row wrap">${s('body', Object.entries(TH.BODY).map(([k, v]) => [k, `${k} — ${v}`]), 'Pos 4 · Body')}${s('hitch', Object.entries(TH.HITCH).map(([k, v]) => [k, `${k} — ${v}`]), 'Pos 5 · Hitch')}</div>
   <div class="row wrap">${s('len', ['14', '16', '18', '20'].map(x => [x, x + "' flat deck"]), 'Pos 6–7 · Deck length')}${s('axles', [['1', '1 — single'], ['2', '2 — tandem']], 'Pos 8 · Axles')}</div>
-  <div class="row wrap">${s('year', yearOptions().map(([k, y]) => [k, `${k} — ${y}`]), 'Pos 10 · Model year')}<label class="f"><span>Pos 11–14</span><input value="${esc(locked ? (vin ? vin[10] + ' · ' + vin.slice(11, 14) : '') : vinIds().plant + ' · ' + vinIds().suffix)}" disabled></label></div>
+  <div class="row wrap">${s('year', yearOptions().map(([k, y]) => [k, `${k} — ${y}`]), 'Pos 10 · Model year')}<label class="f"><span>Pos 11–14</span><input value="${esc(locked ? (vin ? vin[10] + ' · ' + vin.slice(11, 14) : '') : (vinIdsSet() ? vinIds().plant + ' · ' + vinIds().suffix : '? · ???'))}" disabled></label></div>
   <label class="f"><span>Pos 15–17 · Serial (auto-assigned)</span><input value="${pad3(serial)}" disabled></label>`;
 }
 function pageVinEdit(id) {
@@ -1129,7 +1149,7 @@ function pageVinEdit(id) {
   if (!isNew && !v) return '<div class="card">VIN not found.</div>';
   if (!isNew && v.status === 'void') { setTop('VIN record', '#/view/vins/' + id); return '<div class="card">This VIN is VOID and locked.</div>'; }
   setTop(isNew ? 'New VIN' : 'Edit VIN ' + pad3(v.serial), isNew ? '#/list/vins' : '#/view/vins/' + id);
-  if (isNew && !vinIdsSet()) return `<div class="alert info">Before building a VIN, enter your WMI, WMI suffix and plant letter in Settings. They stay on this phone only.</div><div class="btns"><a class="btn sec" href="#/list/vins">Back to ledger</a><a class="btn" href="#/settings">Open Settings</a></div>`;
+  const idsOk = vinIdsSet();
   const sel = isNew ? { body: '', hitch: '', len: '', axles: '', year: 'V' } : { body: v.body, hitch: v.hitch, len: v.len, axles: v.axles, year: v.year };
   const serial = isNew ? S.settings.nextSerial : v.serial;
   const rec = isNew ? { status: 'in-build', mfgMonth: today().slice(0, 7) } : v;
@@ -1143,7 +1163,7 @@ function pageVinEdit(id) {
     const upd = () => {
       const c = codes(); const vin = isNew ? buildVin({ ...c, serial }) : v.vin;
       const dup = isNew && vin && S.vins.some(x => x.vin === vin);
-      $('#vinPrev').innerHTML = `<div class="vin">${vinHTML(vin)}</div>${vin ? `<div class="small" style="margin-top:6px">Check digit (pos 9) per 49 CFR 565.15: <b>${vin[8]}</b> ${vinValid(vin) ? '<span class="ok-t">✓ valid</span>' : '<span class="bad-t">✗</span>'}</div>` : ''}${dup ? '<div class="alert bad">⚠ This VIN is already in the ledger. Duplicates are blocked.</div>' : ''}`;
+      $('#vinPrev').innerHTML = `<div class="vin">${isNew && !idsOk ? vinPartialHTML(c) : vinHTML(vin)}</div>${isNew && !idsOk ? '<div class="small" style="margin-top:6px">??? = your WMI, plant and suffix — load your private info file above to fill them.</div>' : ''}${vin ? `<div class="small" style="margin-top:6px">Check digit (pos 9) per 49 CFR 565.15: <b>${vin[8]}</b> ${vinValid(vin) ? '<span class="ok-t">✓ valid</span>' : '<span class="bad-t">✗</span>'}</div>` : ''}${dup ? '<div class="alert bad">⚠ This VIN is already in the ledger. Duplicates are blocked.</div>' : ''}`;
       const g = num(form.gvwr.value); const ax = isNew ? c.axles : v.axles;
       form.gawr2.closest('label').style.display = ax === '1' ? 'none' : '';
       $('#placardNote').innerHTML = g ? (g <= 10000 ? `🟡 Tire placard <b>required</b> (GVWR ${fmtN(g)} lb ≤ 10,000). Mount forward half, left/driver side.` : `No yellow tire placard — over 10,000 lb GVWR (cert label only).`) : 'Enter GVWR to see whether a tire placard is required.';
@@ -1163,6 +1183,7 @@ function pageVinEdit(id) {
       if (o.status === 'offered' && !offerAllowed()) return toast('Blocked: no offering for sale before Dec 19, 2026 (60-day clock).', 4000);
       if (isNew) {
         if (!model) return toast('Pick the model');
+        if (!vinIdsSet()) return toast('Load your private info file first (WMI, suffix and plant letter) — the VIN can’t be finished without them.', 4500);
         const c = codes(); const ser = S.settings.nextSerial; const vin = buildVin({ ...c, serial: ser });
         if (!vin) return toast('Pick every VIN code (body, hitch, length, axles, year)');
         if (ser > 999) return toast('Serial 999 reached for this WMI suffix — talk to SAE before building more.');
@@ -1176,7 +1197,7 @@ function pageVinEdit(id) {
       }
     };
   };
-  return `<form id="vinForm" novalidate>
+  return `${isNew && !idsOk ? vinSetupHTML() : ''}<form id="vinForm" novalidate>
    <div class="card"><h3 style="margin-top:0">${isNew ? 'Build the VIN (Scheme B)' : 'VIN (locked)'}</h3>
    ${isNew ? `<label class="f"><span>Model *</span><select id="model"><option value="">— pick one of the 7 models —</option>${TH.MODELS.map(m => `<option value="${m.id}">${esc(m.name)} — ${fmtN(m.gvwr)} lb</option>`).join('')}</select></label>` : `<div class="small muted">${esc((modelOf(v.model) || {}).name || '')}</div>`}
    ${vinBuilderHTML(sel, serial, !isNew, isNew ? '' : v.vin)}
@@ -1499,16 +1520,7 @@ function pageSettings() {
     const form = $('#setForm');
     form.onsubmit = async e => { e.preventDefault(); const o = readForm(form, F); for (const k of ['wmi', 'wmiSuffix', 'plantCode']) o[k] = String(o[k] || '').toUpperCase(); Object.assign(S.settings, o); await save(); applyAccent(); toast('Settings saved'); route(); };
     $('#logoBtn').onclick = async () => { const im = await pickImage(false); if (!im.length) return; if (st.logoPhoto) await delPhoto(st.logoPhoto); st.logoPhoto = await putPhoto(im[0]); await save(); toast('Logo updated'); route(); };
-    $('#fillBtn').onclick = () => {
-      const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json,.json';
-      i.onchange = async () => {
-        try {
-          const r = applyPrivateFill(JSON.parse(await i.files[0].text())); await save();
-          LAST_FILL = `Filled ${r.filled} field${r.filled === 1 ? '' : 's'}. Kept ${r.kept} you already had.`; toast(LAST_FILL, 4000); route();
-        } catch (e) { toast('Load failed: ' + e.message, 4000); }
-      };
-      i.click();
-    };
+    $('#fillBtn').onclick = () => pickPrivateFill();
     const rl = $('#logoRm'); if (rl) rl.onclick = async () => { await delPhoto(st.logoPhoto); st.logoPhoto = null; await save(); route(); };
   };
   return `<div class="card"><div class="row">${logoHTML()}<div><b>Logo</b><div class="small muted">${st.logoPhoto ? 'Your logo shows on Home and printed quotes.' : 'Placeholder “TH” in use — add your approved logo.'}</div></div></div>
