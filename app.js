@@ -46,7 +46,9 @@ const nv = k => bizVal(k) ? esc(bizVal(k)) : NOT_ENTERED;
 const vinIdsSaved = () => ({ wmi: bizVal('wmi').toUpperCase(), suffix: bizVal('wmiSuffix'), plant: bizVal('plantCode').toUpperCase() });
 // v1.8.1: if Settings are blank, read the IDs from a VIN already in this phone's ledger (memory only, nothing is saved or changed).
 const vinIdsFromLedger = () => { const v = ((S && S.vins) || []).filter(x => x.status !== 'void' && vinValid(x.vin)).sort((a, b) => (b.serial || 0) - (a.serial || 0))[0]; if (!v) return null; const t = String(v.vin).toUpperCase(); return { wmi: t.slice(0, 3), suffix: t.slice(11, 14), plant: t[10] }; };
-const vinIds = () => { const s = vinIdsSaved(); if (s.wmi && s.suffix && s.plant) return s; const l = vinIdsFromLedger(); return l ? { wmi: s.wmi || l.wmi, suffix: s.suffix || l.suffix, plant: s.plant || l.plant } : s; };
+// Built-in VIN codes (public by design: stamped on every trailer, decodable in NHTSA vPIC). Used only when Settings are blank; never written to Settings.
+const VIN_DEFAULTS = { wmi: '4T9', suffix: '613', plant: 'D' };
+const vinIds = () => { const s = vinIdsSaved(); const l = (s.wmi && s.suffix && s.plant) ? null : vinIdsFromLedger(); const f = l || VIN_DEFAULTS; return { wmi: s.wmi || f.wmi, suffix: s.suffix || f.suffix, plant: s.plant || f.plant }; };
 const vinIdsSet = () => { const v = vinIds(); return /^[A-HJ-NPR-Z0-9]{3}$/.test(v.wmi) && /^[A-HJ-NPR-Z0-9]{3}$/.test(v.suffix) && /^[A-HJ-NPR-Z0-9]$/.test(v.plant); };
 const plantTxt = code => { const c = code || vinIds().plant; const city = bizVal('plantCity'); return c ? c + (city ? ' — ' + city : '') : ''; };
 
@@ -1427,14 +1429,14 @@ function binderVIN() {
     const f = () => { const v = $('#vchk').value.toUpperCase().replace(/\s/g, ''); const c = vinCheckDigit(v); $('#vres').innerHTML = !v ? '' : v.length !== 17 ? `<span class="bad-t">${v.length}/17 characters</span>` : c === null ? '<span class="bad-t">Invalid characters (I, O, Q not allowed)</span>' : v[8] === c ? `<span class="ok-t">✓ Valid — check digit ${c}</span>${S.vins.some(x => x.vin === v) ? ' · in your ledger' : ''}` : `<span class="bad-t">✗ Check digit should be ${c}, not ${v[8]}</span>`; };
     $('#vchk').oninput = f; f();
   };
-  const st = [['WMI (SAE)', `ASSIGNED 10/14/2026 — ${nv('wmi')} (positions 1–3) + ${nv('wmiSuffix')} (positions 12–14), vehicle type Trailer, country US. Letter on file.`],
+  const st = [['WMI (SAE)', `ASSIGNED 10/14/2026 — ${esc(vinIds().wmi)} (positions 1–3) + ${esc(vinIds().suffix)} (positions 12–14), vehicle type Trailer, country US. Letter on file.`],
     ['NHTSA Part 566', `ACCEPTED 10/19/2026 — NHTSA Manufacturer ID ${nv('nhtsaMid')}, listed in the federal MID library. Filed 10/16/2026.`],
     ['VIN scheme', 'Scheme B locked 10/16/2026 — pos 4 = body (U/C/E/T/S), pos 5 = hitch (B/G), pos 6–7 = flat deck length (dovetail not counted), pos 8 = axles. Advertise "18 + 2"; VIN carries the 18.'],
     ['NHTSA vPIC / Part 565', `PROCESSED 10/21/2026 — filed 10/20/2026 (Submission ID ${nv('part565Id')}). 60-day clock: first offering for sale on/after Dec 19, 2026. vPIC confirmed Nov 4, 2026: sample VIN ${sample ? esc(sample) : NOT_ENTERED} decodes as T-County Trailers LLC, MY 2027, Error Code 0.`],
     ['TN manufacturer license', 'NOT required for utility trailers — TCA §55-17-102 covers only self-propelled vehicles and RVs with living quarters.'],
     ['Certification plates', 'Production route set 10/22/2026 — friend produces finished 5″×3″ weather-resistant heat-transfer tags with all data (VIN, weights, date, tires). Per trailer only the date and VIN serial change. Backup: outsourced serialized plates (VintagWorks from $19.95, Inland from $5.47). Brakes on all axles, every model — TCA §55-9-204(d).'],
     ['Tire placard (FMVSS 110)', 'Required only ≤10,000 lb GVWR (5 of 7 models). Production placard built Nov 14 for the 18′ car hauler (5″×3″, ST225/75R15, 65 PSI, cargo 7,790 lb). Mount forward half, left/driver side. Does not carry the VIN.']];
-  const anat = [['1–3', `WMI — ${nv('wmi')}, assigned by SAE 10/14/2026`], ['4', 'Body — U utility · C car hauler · E equipment · T toy hauler · S small car hauler'], ['5', 'Hitch — B bumper pull · G gooseneck'], ['6–7', "Flat deck length in feet — 14 / 16 / 18 / 20 (2' dovetail not counted: “18 + 2”)"], ['8', 'Axles — 1 single · 2 tandem'], ['9', 'Check digit — 49 CFR 565.15'], ['10', 'Model year — V = 2027'], ['11', `Plant — ${vinIds().plant ? esc(vinIds().plant) + (bizVal('plantCity') ? ' = ' + esc(bizVal('plantCity')) : '') : NOT_ENTERED}`], ['12–14', `${nv('wmiSuffix')} — WMI second half`], ['15–17', 'Serial — 001, 002, 003… sequential, never reused']];
+  const anat = [['1–3', `WMI — ${esc(vinIds().wmi)}, assigned by SAE 10/14/2026`], ['4', 'Body — U utility · C car hauler · E equipment · T toy hauler · S small car hauler'], ['5', 'Hitch — B bumper pull · G gooseneck'], ['6–7', "Flat deck length in feet — 14 / 16 / 18 / 20 (2' dovetail not counted: “18 + 2”)"], ['8', 'Axles — 1 single · 2 tandem'], ['9', 'Check digit — 49 CFR 565.15'], ['10', 'Model year — V = 2027'], ['11', `Plant — ${vinIds().plant ? esc(vinIds().plant) + (bizVal('plantCity') ? ' = ' + esc(bizVal('plantCity')) : '') : NOT_ENTERED}`], ['12–14', `${esc(vinIds().suffix)} — WMI second half`], ['15–17', 'Serial — 001, 002, 003… sequential, never reused']];
   const label = ['Manufacturer name: T-County Trailers LLC', 'Month and year of manufacture', 'GVWR', 'GAWR for each axle', 'Tire size', 'Rim size', 'Cold tire inflation pressure', '17-digit VIN', 'Vehicle type (Trailer)', 'Federal conformance statement'];
   return `<p class="quote-txt">“Nothing sells without this tab.”</p>
   <div class="card"><b>VIN builder & ledger</b><div class="small muted">Build every real VIN from the ledger — it auto-assigns the next serial and blocks duplicates.</div><div class="btns"><a class="btn" href="#/edit/vins/new">＋ New VIN</a><a class="btn sec" href="#/list/vins">Open VIN Ledger</a></div>
@@ -1461,7 +1463,7 @@ function binderQuickRef() {
     : `Not entered — add it in <a href="#/settings">Settings</a> (stays on this phone only)`;
   const rows = [['IRS legal name', 'T-COUNTY TRAILERS LLC (single-member LLC)'], ['TN SOS name', `T-COUNTY TRAILERS, LLC — Control #${nv('sosControl')}, active since 02/02/2026, annual report due 04/01/2027`, 1], ['Business tax license', `#${nv('countyLicense')} — issued 07/10/2026, expires 05/15/2027 (${esc(bizVal('county') || 'county')} minimal-activity)`, 1],
     ['Phone', bizVal('phone') ? esc(fmtPhone(bizVal('phone'))) : NOT_ENTERED, 1], ['Email (business)', nv('email'), 1], ['Website', 't-county-trailers.com — build-to-order: /build-your-trailer — repair pickup: /schedule-a-repair-pickup'],
-    ['WMI / MID', `${nv('wmi')} + ${nv('wmiSuffix')} · NHTSA Manufacturer ID ${nv('nhtsaMid')}`, 1], ['EIN (federal)', einCell, 1], ['Sales tax', taxTxt],
+    ['WMI / MID', `${esc(vinIds().wmi)} + ${esc(vinIds().suffix)} · NHTSA Manufacturer ID ${nv('nhtsaMid')}`, 1], ['EIN (federal)', einCell, 1], ['Sales tax', taxTxt],
     ['NHTSA Part 565', `Filed 10/20/2026, processed 10/21/2026, Submission ID ${nv('part565Id')}`, 1],
     ['First legal offer for sale', 'Dec 19, 2026 (60-day clock from 10/20) — launch stays April 2027'],
     ['TN manufacturer license', 'Not required for utility trailers (TCA §55-17-102)'],
