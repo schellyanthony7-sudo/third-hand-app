@@ -247,10 +247,13 @@ function compressImage(file, max = 1600, q = 0.72) {
     img.src = url;
   });
 }
-function pickImage(multiple = false) {
+function pickImage(multiple = false, opts = {}) {
   return new Promise(res => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.multiple = multiple;
-    i.onchange = async () => { const out = []; for (const f of i.files) { try { out.push(await compressImage(f)); } catch (e) { toast(e.message); } } res(out); };
+    if (opts.capture) i.setAttribute('capture', opts.capture);
+    const done = async files => { const out = []; for (const f of files || []) { try { out.push(await compressImage(f)); } catch (e) { toast(e.message); } } res(out); };
+    i.onchange = () => done(i.files);
+    i.oncancel = () => res([]);
     i.click();
   });
 }
@@ -276,7 +279,7 @@ function promptBox(msg, { label = 'Save', placeholder = '', type = 'text', value
   });
 }
 async function viewPhoto(pid) {
-  const src = await getPhoto(pid); if (!src) return toast('Photo not found');
+  const src = (typeof pid === 'string' && pid.startsWith('data:')) ? pid : await getPhoto(pid); if (!src) return toast('Photo not found');
   const m = $('#modal'); let z = 1;
   m.innerHTML = `<div class="vbar"><button class="btn sec sm" id="vClose">✕ Close</button><span class="spacer"></span><button class="btn sec sm" id="vOut">−</button><span id="vZ" style="min-width:52px;text-align:center">100%</span><button class="btn sec sm" id="vIn">＋ Zoom</button><button class="btn sec sm" id="vFit">Fit</button></div><div class="vwrap"><img id="vImg" alt="Full photo"></div>`;
   m.hidden = false; m.onclick = null;
@@ -724,7 +727,10 @@ function pageMore() {
 /* ---------- generic list / view / edit ---------- */
 function itemHTML(coll, r) {
   const c = COLL[coll]; const b = c.badge ? c.badge(r) : null;
-  return `<a class="item" href="#/view/${coll}/${r.id}"><div class="grow"><div class="t">${esc(c.title(r))}</div>${c.sub ? `<div class="s">${esc(c.sub(r))}</div>` : ''}</div>${b ? `<span class="badge ${b[0]}">${esc(b[1])}</span>` : ''}${c.right ? `<span class="right">${esc(c.right(r))}</span>` : ''}<span class="chev">›</span></a>`;
+  let thumb = '';
+  if (coll === 'receipts' && r.photo) thumb = `<div class="item-thumb"><img data-pid="${esc(r.photo)}" alt=""></div>`;
+  else if (coll === 'receipts' && r.placeholderPhoto) thumb = `<div class="item-thumb ph-ph" title="Photo was in the old app"></div>`;
+  return `<a class="item" href="#/view/${coll}/${r.id}">${thumb}<div class="grow"><div class="t">${esc(c.title(r))}</div>${c.sub ? `<div class="s">${esc(c.sub(r))}</div>` : ''}</div>${b ? `<span class="badge ${b[0]}">${esc(b[1])}</span>` : ''}${c.right ? `<span class="right">${esc(c.right(r))}</span>` : ''}<span class="chev">›</span></a>`;
 }
 function pageList(coll) {
   const c = COLL[coll]; if (!c) return pageHome();
@@ -756,6 +762,7 @@ function pageList(coll) {
       });
       const empty = coll === 'estimates' && jobT === 'unsorted' ? 'Nothing untagged. New estimates can be tagged when you create them.' : 'Nothing here yet. Tap ＋ to add one.';
       $('#listBox').innerHTML = shown.map(r => itemHTML(coll, r)).join('') || `<div class="card muted center">${empty}</div>`;
+      hydratePhotos();
     };
     box.oninput = draw;
     if (seg) seg.onclick = e => { const bt = e.target.closest('button'); if (!bt) return; status = bt.dataset.s; $$('#estSeg button').forEach(x => x.classList.toggle('on', x === bt)); draw(); };
@@ -820,12 +827,14 @@ function pageEdit(coll, id) {
   if (coll === 'inventory') pre = `<label class="f"><span>Stock pull-down</span><select id="pull"><option value="">— pick to fill name &amp; category —</option><optgroup label="Trailer bearings">${TH.BEARINGS.map(b => `<option value="${esc(b.num)}">${esc(b.label)} — ${esc(b.use)}</option>`).join('')}</optgroup></select><div class="small muted" style="margin-top:4px">Picking one fills in the name and the Bearings category — then enter how many you have on hand.</div></label>`;
   const calcBox = c.calc ? `<div class="calc" id="calcBox"></div>` : '';
   const extraBtn = coll === 'costs' ? `<button type="button" class="btn sec sm" id="laborHelp" style="margin-top:8px">Fill labor from hours × $${esc(S.settings.laborRate)}/hr</button>` : '';
+  const recPhotoPending = { url: null, remove: false };
   CUR.after = () => {
     const form = $('#editForm');
     const upd = () => { if (c.calc) $('#calcBox').innerHTML = c.calc(readForm(form, c.fields)); };
     form.oninput = upd; upd();
     const pull = $('#pull'); if (pull) pull.onchange = () => { const b = TH.BEARINGS.find(x => x.num === pull.value); if (!b) return; form.name.value = b.label; form.category.value = 'Bearings'; form.dataset.bearing = b.num; if (!form.unit.value) form.unit.value = 'each'; form.onHand.focus(); };
     const lh = $('#laborHelp'); if (lh) lh.onclick = async () => { const h = await promptBox('Labor hours?', { type: 'number', label: 'Fill' }); if (h !== null) { form.labor.value = r2(num(h) * num(S.settings.laborRate)); upd(); } };
+    if (coll === 'receipts') bindReceiptPhotoForm(isNew ? {} : r, recPhotoPending);
     form.onsubmit = async e => {
       e.preventDefault(); const o = readForm(form, c.fields);
       const miss = c.fields.find(f => f.req && !o[f.k]); if (miss) return toast(miss.l + ' is required');
@@ -835,37 +844,116 @@ function pageEdit(coll, id) {
       let rec;
       if (isNew) { rec = { id: uid(coll[0]), created: today(), ...o }; if (coll === 'estimates') { rec.photos = []; } if (coll === 'inventory') rec.usage = []; S[coll].push(rec); }
       else { rec = Object.assign(r, o); if (coll === 'estimates' && !o.jobType) delete rec.jobType; }
+      if (coll === 'receipts') {
+        if (recPhotoPending.url) {
+          if (rec.photo) await delPhoto(rec.photo);
+          rec.photo = await putPhoto(recPhotoPending.url);
+          rec.placeholderPhoto = false;
+        } else if (recPhotoPending.remove) {
+          if (rec.photo) await delPhoto(rec.photo);
+          rec.photo = null;
+          rec.placeholderPhoto = false;
+        }
+      }
       await save(); toast('Saved'); location.replace(`#/view/${coll}/${rec.id}`);
     };
   };
-  return `<form id="editForm" class="card" novalidate>${pre}${c.fields.map(f => fieldHTML(f, val(f))).join('')}${extraBtn}${calcBox}<div class="btns"><button type="button" class="btn sec" onclick="history.back()">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
+  return `<form id="editForm" class="card" novalidate>${pre}${c.fields.map(f => fieldHTML(f, val(f))).join('')}${extraBtn}${calcBox}${coll === 'receipts' ? receiptPhotoFormHTML(isNew ? {} : r) : ''}<div class="btns"><button type="button" class="btn sec" onclick="history.back()">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
 }
 
 /* ---------- photos (estimates: many; receipts: one) ---------- */
+function receiptPhotoFormHTML(r) {
+  return `<div class="rec-photo" id="recPhotoBox">
+    <div class="row"><b>Receipt photo</b></div>
+    <div class="btns rec-photo-btns">
+      <label class="btn">📷 Take photo<input id="recTake" type="file" accept="image/*" capture="environment"></label>
+      <label class="btn sec">🖼️ Choose from gallery<input id="recGallery" type="file" accept="image/*"></label>
+    </div>
+    <div id="recPreview"></div>
+    <div class="btns" id="recPhotoActs" hidden>
+      <button type="button" class="btn sec sm" id="recView">🔍 View full size</button>
+      <button type="button" class="btn danger sm" id="recRemove">🗑 Remove photo</button>
+    </div>
+    <p class="small muted" style="margin-top:6px">The photo stays on this phone — it is never uploaded. A full backup includes it.</p>
+  </div>`;
+}
+function bindReceiptPhotoForm(r, pending) {
+  const draw = () => {
+    const box = $('#recPreview'); const acts = $('#recPhotoActs'); if (!box) return;
+    box.innerHTML = '';
+    if (pending.url) {
+      const wrap = document.createElement('div'); wrap.className = 'ph rec-ph'; wrap.id = 'recThumb';
+      const img = document.createElement('img'); img.alt = 'Receipt photo'; img.src = pending.url;
+      wrap.appendChild(img); box.appendChild(wrap);
+      wrap.onclick = () => viewPhoto(pending.url);
+    } else if (!pending.remove && r.photo) {
+      box.innerHTML = `<div class="ph rec-ph" id="recThumb"><img data-pid="${esc(r.photo)}" alt="Receipt photo"></div>`;
+      hydratePhotos();
+      $('#recThumb').onclick = () => viewPhoto(r.photo);
+    } else if (!pending.remove && r.placeholderPhoto) {
+      box.innerHTML = `<div class="ph placeholder rec-ph">Original photo is in the old app — not transferred</div>`;
+    } else {
+      box.innerHTML = `<div class="ph rec-ph empty">No photo yet. Take a picture of the paper receipt or pick one from your gallery.</div>`;
+    }
+    if (acts) acts.hidden = !(pending.url || (!pending.remove && r.photo));
+  };
+  const fromInput = el => {
+    if (!el) return;
+    el.addEventListener('change', async () => {
+      const f = el.files && el.files[0]; el.value = '';
+      if (!f) return;
+      try { pending.url = await compressImage(f); pending.remove = false; draw(); }
+      catch (e) { toast(e.message); }
+    });
+  };
+  fromInput($('#recTake')); fromInput($('#recGallery'));
+  const view = $('#recView'); if (view) view.onclick = () => viewPhoto(pending.url || r.photo);
+  const rm = $('#recRemove'); if (rm) rm.onclick = async () => {
+    if (!await confirmBox('Remove this photo from the receipt? It is not deleted until you tap Save.', 'Remove')) return;
+    pending.url = null; pending.remove = true; draw();
+  };
+  draw();
+}
 function photoBlock(r, coll, multi) {
   const ids = multi ? (r.photos || []) : (r.photo ? [r.photo] : []);
   const ph = multi ? (r.placeholderPhotos || 0) : (r.placeholderPhoto && !r.photo ? 1 : 0);
+  const recBtns = !multi ? `<div class="btns rec-photo-btns">
+    <label class="btn">📷 Take photo<input id="recTake" type="file" accept="image/*" capture="environment"></label>
+    <label class="btn sec">🖼️ Choose from gallery<input id="recGallery" type="file" accept="image/*"></label>
+    ${ids.length ? `<button type="button" class="btn sec sm" id="fullPh">🔍 View full size</button>` : ''}
+  </div>` : '';
   return `<div class="card"><div class="row"><b>${multi ? 'Job photos' : 'Receipt photo'}</b><span class="small muted" style="text-align:right">${ids.length + ph} ${multi ? 'photo(s)' : ''}</span></div>
   <div class="photos">${ids.map(id => `<div class="ph" data-view="${id}"><img data-pid="${id}" alt="photo"><button class="x" data-rm="${id}" aria-label="Remove photo">✕</button></div>`).join('')}
   ${Array.from({ length: ph }, (_, i) => `<div class="ph placeholder" data-ph="${i}">Original photo is in the old app — not transferred<button class="x" data-rmph="${i}" aria-label="Remove placeholder">✕</button></div>`).join('')}
-  ${multi || !ids.length ? `<div class="ph add" id="addPh" role="button" aria-label="Add photo">＋</div>` : ''}</div>
-  ${!multi && ids.length ? `<div class="btns"><button class="btn sec sm" id="fullPh">🔍 Full view + zoom</button><button class="btn sec sm" id="repPh">Replace photo</button></div>` : ''}
-  <div class="small muted" style="margin-top:6px">Tap a photo for full view and zoom.</div></div>`;
+  ${multi || !ids.length ? (multi ? `<div class="ph add" id="addPh" role="button" aria-label="Add photo">＋</div>` : '') : ''}</div>
+  ${recBtns}
+  <div class="small muted" style="margin-top:6px">${multi ? 'Tap a photo for full view and zoom.' : 'The photo stays on this phone — it is never uploaded. Tap it for full view and zoom.'}</div></div>`;
 }
 function bindPhotoBlock(r, coll) {
   const add = $('#addPh'); const multi = coll === 'estimates';
-  const doAdd = async () => {
-    const imgs = await pickImage(multi); if (!imgs.length) return;
+  const doAdd = async (imgs) => {
+    if (!imgs || !imgs.length) return;
     if (multi) { for (const d of imgs) r.photos.push(await putPhoto(d)); }
     else { if (r.photo) await delPhoto(r.photo); r.photo = await putPhoto(imgs[0]); r.placeholderPhoto = false; }
     await save(); toast('Photo added'); route();
   };
-  if (add) add.onclick = doAdd; const rep = $('#repPh'); if (rep) rep.onclick = doAdd;
+  if (add) add.onclick = async () => doAdd(await pickImage(multi));
+  const fromInput = (sel, capture) => {
+    const el = $(sel); if (!el) return;
+    el.addEventListener('change', async () => {
+      const files = [...(el.files || [])]; el.value = '';
+      if (!files.length) return;
+      const out = [];
+      for (const f of files) { try { out.push(await compressImage(f)); } catch (e) { toast(e.message); } }
+      await doAdd(out);
+    });
+  };
+  fromInput('#recTake'); fromInput('#recGallery');
   const full = $('#fullPh'); if (full) full.onclick = () => viewPhoto(r.photo);
   $$('[data-view]').forEach(el => el.onclick = e => { if (!e.target.closest('.x')) viewPhoto(el.dataset.view); });
   $$('[data-rm]').forEach(el => el.onclick = async e => { e.stopPropagation(); if (!await confirmBox('Remove this photo?', 'Remove')) return; const id = el.dataset.rm; if (multi) r.photos = r.photos.filter(x => x !== id); else r.photo = null; await delPhoto(id); await save(); route(); });
   $$('[data-rmph]').forEach(el => el.onclick = async e => { e.stopPropagation(); if (!await confirmBox('Remove this placeholder?', 'Remove')) return; if (multi) r.placeholderPhotos = Math.max(0, (r.placeholderPhotos || 0) - 1); else r.placeholderPhoto = false; await save(); route(); });
-  $$('.ph.placeholder').forEach(el => el.onclick = e => { if (!e.target.closest('.x')) toast('This photo lives in the old test app. Re-add it here with ＋.'); });
+  $$('.ph.placeholder').forEach(el => el.onclick = e => { if (!e.target.closest('.x')) toast(multi ? 'This photo lives in the old test app. Re-add it here with ＋.' : 'This photo lives in the old test app. Re-add it with Take photo or Choose from gallery.'); });
 }
 
 /* ---------- printable quote ---------- */
