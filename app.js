@@ -201,6 +201,18 @@ function migrate() {
     }
     S.settings.bizSuppliersLoaded = SUP_VER;
   }
+  // Benchmark Abrasive card (added v1.8.2): once. Appends at the end only when no matching card exists.
+  // Never removes, renames, reorders, or edits any existing wholesaler card.
+  const BENCH_VER = '2026-12-02-benchmark';
+  if (S.settings.benchmarkLoaded !== BENCH_VER) {
+    if (!Array.isArray(S.suppliers)) S.suppliers = [];
+    if (!S.suppliers.some(s => /benchmark\s*abrasive/i.test(s.name || '') || s.id === 's-benchmark')) {
+      S.suppliers.push({ id: 's-benchmark', name: 'Benchmark Abrasive', category: 'Abrasives / grinding & cutting supplies', website: 'benchmarkabrasives.com',
+        contact: '', phone: '(877) 841-1837', email: '', address: '', account: '', terms: '', status: '',
+        notes: 'Added Dec 2, 2026.', added: '2026-12-02' });
+    }
+    S.settings.benchmarkLoaded = BENCH_VER;
+  }
   // jobType on estimates is optional (repair | build). Missing means Unsorted.
   // Never write it onto existing records here — the owner tags them in the app.
 }

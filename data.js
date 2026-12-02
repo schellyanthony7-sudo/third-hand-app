@@ -54,7 +54,11 @@ TH.SEED = {
       contact: 'Weekdays 8–4', phone: '(901) 797-8600', email: 'sales@libraresources.com',
       address: '5837 Distribution Dr, Memphis, TN 38141', account: '', terms: '', status: '',
       notes: 'Brake kit notes: same 3,500-lb kit $194.49 per 2-pack → $388.98 for four on their own site. eBay seller libra-trailer-parts, 99.9% feedback, Top Rated Seller. No wholesale/dealer program published — ask about warehouse pickup + bulk pricing.',
-      added: '2026-11-12' }
+      added: '2026-11-12' },
+    { id: 's-benchmark', name: 'Benchmark Abrasive', category: 'Abrasives / grinding & cutting supplies', website: 'benchmarkabrasives.com',
+      contact: '', phone: '(877) 841-1837', email: '', address: '', account: '', terms: '', status: '',
+      notes: 'Added Dec 2, 2026.',
+      added: '2026-12-02' }
   ]
 };
 
