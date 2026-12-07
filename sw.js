@@ -1,8 +1,10 @@
 // Third Hand service worker — offline app shell.
 // Bump VERSION on every app update so phones pick up the new files.
-const VERSION = 'th-v1.8.2';
+const VERSION = 'th-v1.9.0';
+// Card reader (v1.9.0): big files, cached on first scan in their own cache so app updates don't re-download them.
+const OCR_CACHE = 'th-ocr-tess7-eng1';
 const SHELL = [
-  './', './index.html', './styles.css', './data.js', './app.js', './manifest.json', './qr-website-logo.png', './qr-website.png',
+  './', './index.html', './styles.css', './data.js', './cardscan.js', './app.js', './manifest.json', './qr-website-logo.png', './qr-website.png',
   './icon-192.png', './icon-512.png', './maskable-512.png',
   './apple-touch-icon.png', './favicon.png'
 ];
@@ -10,7 +12,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION && k !== OCR_CACHE).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
@@ -22,8 +24,9 @@ self.addEventListener('fetch', e => {
       .catch(() => caches.match('./index.html')));
     return;
   }
+  const bucket = new URL(req.url).pathname.includes('/vendor/tesseract/') ? OCR_CACHE : VERSION;
   e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(r => {
-    if (r.ok) { const copy = r.clone(); caches.open(VERSION).then(c => c.put(req, copy)); }
+    if (r.ok) { const copy = r.clone(); caches.open(bucket).then(c => c.put(req, copy)); }
     return r;
   })));
 });

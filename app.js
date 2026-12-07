@@ -826,6 +826,7 @@ function pageView(coll, id) {
     <div class="btns" style="margin:10px 0 0"><button type="button" class="btn" id="tagRepair">Repair</button><button type="button" class="btn sec" id="tagBuild">New build</button></div></div>` + extra;
   if (coll === 'estimates') extra += photoBlock(r, 'estimates', true) + `<div class="btns"><a class="btn" href="#/print/${r.id}">🖨️ Printable quote</a><a class="btn" href="#/invoice/${r.id}">🧾 Printable invoice${r.invoiceNo ? ' · ' + esc(r.invoiceNo) : ''}</a></div>`;
   if (coll === 'receipts') extra += photoBlock(r, 'receipts', false);
+  if (coll === 'suppliers' && r.cardPhoto) extra += `<div class="card"><div class="row"><b>Business card</b></div><div class="ph rec-ph card-ph" id="cardViewPh" role="button" aria-label="View business card"><img data-pid="${esc(r.cardPhoto)}" alt="Business card"></div><div class="small muted" style="margin-top:6px">Stays on this phone. Tap for full view and zoom. Change it with Edit.</div></div>`;
   if (coll === 'inventory') extra += inventoryExtra(r);
   if (coll === 'customers') { const es = S.estimates.filter(e => e.customerId === r.id); extra += `<h2>Estimates</h2><div class="list">${es.map(e => itemHTML('estimates', e)).join('') || '<div class="muted small">None yet.</div>'}</div><div class="btns"><a class="btn sec" href="#/edit/estimates/new?c=${r.id}">＋ New estimate for ${esc(r.name)}</a></div>`; }
   if (coll === 'leads') extra += `<div class="btns"><button class="btn sec" id="toCust">Convert to customer</button></div>`;
@@ -836,12 +837,13 @@ function pageView(coll, id) {
     const tr = $('#tagRepair'), tb = $('#tagBuild'); if (tr) tr.onclick = () => tag('repair'); if (tb) tb.onclick = () => tag('build');
     const tc = $('#toCust'); if (tc) tc.onclick = async () => { const cu = { id: uid('c'), name: r.name, phone: r.phone, email: r.email, address: '', notes: r.notes || '', created: today() }; S.customers.push(cu); r.status = 'Won'; await save(); toast('Customer created'); go('#/view/customers/' + cu.id); };
     if (coll === 'inventory') bindInventory(r);
+    const cvp = $('#cardViewPh'); if (cvp) cvp.onclick = () => viewPhoto(r.cardPhoto);
     $('#delBtn').onclick = async () => { if (await confirmBox(`Delete this ${c.one.toLowerCase()}? This can't be undone.`)) { await deleteRecord(coll, r); toast('Deleted'); go(c.back || '#/list/' + coll); } };
   };
   return `${kv ? `<div class="card"><dl class="kv">${kv}</dl></div>` : ''}${extra}<div class="btns"><a class="btn sec" href="#/edit/${coll}/${id}">✏️ Edit</a><button class="btn danger" id="delBtn">🗑 Delete</button></div>`;
 }
 async function deleteRecord(coll, r) {
-  for (const pid of [...(r.photos || []), r.photo, r.tagPhoto].filter(Boolean)) await delPhoto(pid);
+  for (const pid of [...(r.photos || []), r.photo, r.tagPhoto, r.cardPhoto].filter(Boolean)) await delPhoto(pid);
   S[coll] = S[coll].filter(x => x !== r); await save();
 }
 function pageEdit(coll, id) {
@@ -862,6 +864,8 @@ function pageEdit(coll, id) {
   const calcBox = c.calc ? `<div class="calc" id="calcBox"></div>` : '';
   const extraBtn = coll === 'costs' ? `<button type="button" class="btn sec sm" id="laborHelp" style="margin-top:8px">Fill labor from hours × $${esc(S.settings.laborRate)}/hr</button>` : '';
   const recPhotoPending = { url: null, remove: false };
+  const cardPending = { url: null, remove: false };
+  if (coll === 'suppliers') pre = cardScanFormHTML();
   CUR.after = () => {
     const form = $('#editForm');
     const upd = () => { if (c.calc) $('#calcBox').innerHTML = c.calc(readForm(form, c.fields)); };
@@ -869,6 +873,7 @@ function pageEdit(coll, id) {
     const pull = $('#pull'); if (pull) pull.onchange = () => { const b = TH.BEARINGS.find(x => x.num === pull.value); if (!b) return; form.name.value = b.label; form.category.value = 'Bearings'; form.dataset.bearing = b.num; if (!form.unit.value) form.unit.value = 'each'; form.onHand.focus(); };
     const lh = $('#laborHelp'); if (lh) lh.onclick = async () => { const h = await promptBox('Labor hours?', { type: 'number', label: 'Fill' }); if (h !== null) { form.labor.value = r2(num(h) * num(S.settings.laborRate)); upd(); } };
     if (coll === 'receipts') bindReceiptPhotoForm(isNew ? {} : r, recPhotoPending);
+    if (coll === 'suppliers') bindCardScan(form, isNew ? {} : r, cardPending);
     form.onsubmit = async e => {
       e.preventDefault(); const o = readForm(form, c.fields);
       const miss = c.fields.find(f => f.req && !o[f.k]); if (miss) return toast(miss.l + ' is required');
@@ -889,10 +894,111 @@ function pageEdit(coll, id) {
           rec.placeholderPhoto = false;
         }
       }
+      if (coll === 'suppliers') {
+        if (cardPending.url) {
+          if (rec.cardPhoto) await delPhoto(rec.cardPhoto);
+          rec.cardPhoto = await putPhoto(cardPending.url);
+        } else if (cardPending.remove && rec.cardPhoto) {
+          await delPhoto(rec.cardPhoto);
+          delete rec.cardPhoto;
+        }
+      }
       await save(); toast('Saved'); location.replace(`#/view/${coll}/${rec.id}`);
     };
   };
   return `<form id="editForm" class="card" novalidate>${pre}${c.fields.map(f => fieldHTML(f, val(f))).join('')}${extraBtn}${calcBox}${coll === 'receipts' ? receiptPhotoFormHTML(isNew ? {} : r) : ''}<div class="btns"><button type="button" class="btn sec" onclick="history.back()">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
+}
+
+/* ---------- business-card scanner (Shop Rolodex / Wholesalers, v1.9.0) ----------
+   The card is read on this phone (cardscan.js + vendor/tesseract). Nothing is uploaded.
+   Scanning only fills blank boxes on the form; nothing is saved until you tap Save. */
+let CARD_QUICK = null; // photo picked from the Wholesalers screen, handed to the new-card form
+function bindCardQuickScan() {
+  const inp = $('#cardQuickIn'); if (!inp) return;
+  inp.addEventListener('change', async () => {
+    const f = inp.files && inp.files[0]; inp.value = ''; if (!f) return;
+    try { CARD_QUICK = await compressImage(f); go('#/edit/suppliers/new?scan=1'); } catch (e) { toast(e.message); }
+  });
+}
+function cardScanFormHTML() {
+  return `<div class="rec-photo card-scan" id="cardScanBox" style="margin-top:0;padding-top:0;border-top:0;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)">
+    <div class="row"><b>Business card</b></div>
+    <div class="small muted">Take a picture of a business card and the boxes below fill in. Check them before you tap Save.</div>
+    <div class="btns rec-photo-btns">
+      <label class="btn">📷 Scan business card<input id="cardTake" type="file" accept="image/*" capture="environment"></label>
+      <label class="btn sec">🖼️ Choose from gallery<input id="cardGallery" type="file" accept="image/*"></label>
+    </div>
+    <div id="cardStatus" class="small" hidden></div>
+    <div id="cardPreview"></div>
+    <div class="btns" id="cardActs" hidden>
+      <button type="button" class="btn sec sm" id="cardView">🔍 View full size</button>
+      <button type="button" class="btn sec sm" id="cardReread">🔁 Read card again</button>
+      <button type="button" class="btn danger sm" id="cardRemove">🗑 Remove card photo</button>
+    </div>
+    <details id="cardTextBox" hidden><summary class="small">Text read from the card</summary><div class="small pre" id="cardText" style="margin-top:6px"></div></details>
+    <p class="small muted" style="margin-top:6px">The card photo stays on this phone — it is never uploaded. A full backup includes it.</p>
+  </div>`;
+}
+function bindCardScan(form, r, pending) {
+  const status = (msg, cls) => { const el = $('#cardStatus'); if (!el) return; el.hidden = !msg; el.className = 'small' + (cls ? ' alert ' + cls : ''); el.textContent = msg || ''; };
+  const draw = () => {
+    const box = $('#cardPreview'); const acts = $('#cardActs'); if (!box) return;
+    box.innerHTML = '';
+    const cur = pending.url || (!pending.remove && r.cardPhoto);
+    if (pending.url) {
+      const wrap = document.createElement('div'); wrap.className = 'ph rec-ph card-ph'; wrap.id = 'cardThumb';
+      const img = document.createElement('img'); img.alt = 'Business card'; img.src = pending.url;
+      wrap.appendChild(img); box.appendChild(wrap); wrap.onclick = () => viewPhoto(pending.url);
+    } else if (cur) {
+      box.innerHTML = `<div class="ph rec-ph card-ph" id="cardThumb"><img data-pid="${esc(r.cardPhoto)}" alt="Business card"></div>`;
+      hydratePhotos(); $('#cardThumb').onclick = () => viewPhoto(r.cardPhoto);
+    }
+    if (acts) acts.hidden = !cur;
+  };
+  const fill = res => {
+    const p = TH_CARD.parseCard(res.lines.length ? res.lines : res.text.split('\n'));
+    const map = { name: p.name, contact: p.contact, phone: p.phone, email: p.email, website: p.website, address: p.address };
+    const filled = [], kept = [];
+    for (const [k, v] of Object.entries(map)) {
+      const el = form.querySelector(`[name="${k}"]`); if (!el || !v) continue;
+      if (el.value.trim()) { if (el.value.trim() !== v) kept.push(k); continue; }
+      el.value = v; el.classList.add('scan-filled'); filled.push(k);
+    }
+    if (p.extras.length) {
+      const el = form.querySelector('[name="notes"]'); const cur = el.value;
+      const add = p.extras.filter(x => !cur.includes(x.split(': ')[1]));
+      if (add.length) { el.value = [cur.trim(), 'From business card: ' + add.join(' · ')].filter(Boolean).join('\n'); el.classList.add('scan-filled'); filled.push('notes'); }
+    }
+    const lbl = k => (COLL.suppliers.fields.find(f => f.k === k) || {}).l || k;
+    const tb = $('#cardTextBox'), tx = $('#cardText'); if (tb && tx) { tx.textContent = (res.text || '').trim() || '(no text found)'; tb.hidden = false; }
+    if (!filled.length) status(kept.length ? 'Read the card. Your boxes already had something typed, so nothing was changed.' : 'Could not pick out the details. Try again in good light, card flat and filling the picture — or type them in. The photo is still attached.', 'info');
+    else status(`Filled from the card: ${filled.map(lbl).join(', ')}.${kept.length ? ` Kept what you already typed in: ${kept.map(lbl).join(', ')}.` : ''} Check each one, then tap Save.`, 'info');
+    form.dispatchEvent(new Event('input'));
+  };
+  let busy = false;
+  const read = async url => {
+    if (busy) return; busy = true;
+    const btns = $$('#cardScanBox button, #cardScanBox input'); btns.forEach(b => b.disabled = true);
+    status('Reading the card on this phone… the first time can take a minute while the reader loads.', 'info');
+    try {
+      const res = await TH_CARD.readCardImage(url, m => { if (m && m.status === 'recognizing text') status(`Reading the card… ${Math.round((m.progress || 0) * 100)}%`, 'info'); });
+      fill(res);
+    } catch (e) { status('Could not read the card: ' + (e && e.message ? e.message : e) + ' The photo is still attached — you can type the details in.', 'warn'); }
+    finally { busy = false; btns.forEach(b => b.disabled = false); }
+  };
+  const take = async f => { try { pending.url = await compressImage(f); pending.remove = false; draw(); await read(pending.url); } catch (e) { toast(e.message); } };
+  for (const id of ['#cardTake', '#cardGallery']) {
+    const el = $(id); if (!el) continue;
+    el.addEventListener('change', () => { const f = el.files && el.files[0]; el.value = ''; if (f) take(f); });
+  }
+  $('#cardView').onclick = () => viewPhoto(pending.url || r.cardPhoto);
+  $('#cardReread').onclick = async () => { const u = pending.url || await getPhoto(r.cardPhoto); if (u) read(u); };
+  $('#cardRemove').onclick = async () => {
+    if (!await confirmBox('Remove the business card photo from this card? It is not deleted until you tap Save.', 'Remove')) return;
+    pending.url = null; pending.remove = true; draw(); status('');
+  };
+  draw();
+  if (CARD_QUICK && hashQS().get('scan') === '1') { const u = CARD_QUICK; CARD_QUICK = null; pending.url = u; pending.remove = false; draw(); read(u); }
 }
 
 /* ---------- photos (estimates: many; receipts: one) ---------- */
@@ -1367,18 +1473,21 @@ function supplierCard(s, isNote) {
   ${s.status ? `<div class="small" style="margin:6px 0;font-weight:650;color:var(--accent-d)">${esc(s.status)}</div>` : ''}
   <dl class="kv small">${L('Contact', esc(s.contact))}${L('Phone', s.phone ? `<a href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">${esc(s.phone)}</a>` : '')}${L('Email', s.email ? `<a href="mailto:${esc(s.email)}">${esc(s.email)}</a>` : '')}${L('Website', web)}${L('Address', esc(s.address))}${L('Account #', esc(s.account))}${L('Terms', esc(s.terms))}</dl>
   ${s.notes ? `<div class="small pre" style="margin-top:6px">${esc(s.notes)}</div>` : ''}
+  ${s.cardPhoto ? `<div class="ph rec-ph card-ph" data-cardview="${esc(s.cardPhoto)}" role="button" aria-label="View business card"><img data-pid="${esc(s.cardPhoto)}" alt="Business card"></div>` : ''}
   <div class="btns"><a class="btn sec sm" href="#/edit/suppliers/${s.id}">✏️ Edit</a><button class="btn danger sm" data-delsup="${s.id}">🗑</button></div></div>`;
 }
 function binderWholesalers() {
   CUR.after = () => {
     $('#wq').oninput = e => { const q = e.target.value.toLowerCase(); $$('[data-s]').forEach(c => c.style.display = c.textContent.toLowerCase().includes(q) ? '' : 'none'); };
-    $$('[data-delsup]').forEach(b => b.onclick = async () => { const s = S.suppliers.find(x => x.id === b.dataset.delsup); if (s && await confirmBox(`Delete the ${s.name} card?`)) { S.suppliers = S.suppliers.filter(x => x !== s); await save(); route(); } });
+    $$('[data-delsup]').forEach(b => b.onclick = async () => { const s = S.suppliers.find(x => x.id === b.dataset.delsup); if (s && await confirmBox(`Delete the ${s.name} card?`)) { if (s.cardPhoto) await delPhoto(s.cardPhoto); S.suppliers = S.suppliers.filter(x => x !== s); await save(); route(); } });
+    $$('[data-cardview]').forEach(el => el.onclick = () => viewPhoto(el.dataset.cardview));
+    bindCardQuickScan();
   };
   const notes = S.notes.filter(n => n.category === 'Supplier');
   return `<p class="quote-txt">“Need an axle, brake parts, or steel? Flip here first — buy from the right place and the margins take care of themselves.”</p>
   <input id="wq" class="search" type="search" placeholder="Search wholesalers (name, part, city…)">
   ${S.suppliers.map(s => supplierCard(s)).join('')}${notes.map(n => supplierCard(n, true)).join('')}
-  <div class="btns"><a class="btn sec" href="#/edit/suppliers/new">＋ Add wholesaler card</a></div>
+  <div class="btns"><a class="btn sec" href="#/edit/suppliers/new">＋ Add wholesaler card</a><label class="btn sec" id="cardQuick">📇 Scan business card<input id="cardQuickIn" type="file" accept="image/*" capture="environment"></label></div>
   <div class="alert info small"><b>Rule of thumb:</b> Husky for parcel-size parts, Dexter INDEX for genuine axles. No Alibaba/generic safety-critical parts — tariffs and zero warranty erase the savings.</div>`;
 }
 function binderRate() {
