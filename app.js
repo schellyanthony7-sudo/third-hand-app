@@ -213,6 +213,18 @@ function migrate() {
     }
     S.settings.benchmarkLoaded = BENCH_VER;
   }
+  // Auto Restylers card (added v1.9.1): once. Appends at the end only when no matching card exists.
+  // Never removes, renames, reorders, or edits any existing wholesaler card.
+  const AUTO_VER = '2026-12-09-autorestylers';
+  if (S.settings.autoRestylersLoaded !== AUTO_VER) {
+    if (!Array.isArray(S.suppliers)) S.suppliers = [];
+    if (!S.suppliers.some(s => /auto\s*restyler/i.test(s.name || '') || s.id === 's-autorestylers')) {
+      S.suppliers.push({ id: 's-autorestylers', name: 'Auto Restylers', category: 'Vinyl striping / pinstripe tape', website: 'autorestylersinc.com',
+        contact: '', phone: '', email: '', address: '', account: '', terms: '', status: '',
+        notes: 'Buys 2" x 50 ft solid vinyl stripe tape, Aqua 006 (Avery Real Teal 715SC), $42.95/roll as of Dec 9, 2026. 1 roll per trailer, for the aqua rail stripe on the charcoal car hauler. Product page: https://www.autorestylersinc.com/products/2-x-50-ft-pinstripe-tape?variant=44407825498339. Nothing ordered yet.', added: '2026-12-09' });
+    }
+    S.settings.autoRestylersLoaded = AUTO_VER;
+  }
   // jobType on estimates is optional (repair | build). Missing means Unsorted.
   // Never write it onto existing records here — the owner tags them in the app.
 }

@@ -58,7 +58,10 @@ TH.SEED = {
     { id: 's-benchmark', name: 'Benchmark Abrasive', category: 'Abrasives / grinding & cutting supplies', website: 'benchmarkabrasives.com',
       contact: '', phone: '(877) 841-1837', email: '', address: '', account: '', terms: '', status: '',
       notes: 'Added Dec 2, 2026.',
-      added: '2026-12-02' }
+      added: '2026-12-02' },
+    { id: 's-autorestylers', name: 'Auto Restylers', category: 'Vinyl striping / pinstripe tape', website: 'autorestylersinc.com',
+      contact: '', phone: '', email: '', address: '', account: '', terms: '', status: '',
+      notes: 'Buys 2" x 50 ft solid vinyl stripe tape, Aqua 006 (Avery Real Teal 715SC), $42.95/roll as of Dec 9, 2026. 1 roll per trailer, for the aqua rail stripe on the charcoal car hauler. Product page: https://www.autorestylersinc.com/products/2-x-50-ft-pinstripe-tape?variant=44407825498339. Nothing ordered yet.', added: '2026-12-09' }
   ]
 };
 
