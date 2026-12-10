@@ -61,7 +61,10 @@ TH.SEED = {
       added: '2026-12-02' },
     { id: 's-autorestylers', name: 'Auto Restylers', category: 'Vinyl striping / pinstripe tape', website: 'autorestylersinc.com',
       contact: '', phone: '', email: '', address: '', account: '', terms: '', status: '',
-      notes: 'Buys 2" x 50 ft solid vinyl stripe tape, Aqua 006 (Avery Real Teal 715SC), $42.95/roll as of Dec 9, 2026. 1 roll per trailer, for the aqua rail stripe on the charcoal car hauler. Product page: https://www.autorestylersinc.com/products/2-x-50-ft-pinstripe-tape?variant=44407825498339. Nothing ordered yet.', added: '2026-12-09' }
+      notes: 'Buys 2" x 50 ft solid vinyl stripe tape, Aqua 006 (Avery Real Teal 715SC), $42.95/roll as of Dec 9, 2026. 1 roll per trailer, for the aqua rail stripe on the charcoal car hauler. Product page: https://www.autorestylersinc.com/products/2-x-50-ft-pinstripe-tape?variant=44407825498339. Nothing ordered yet.', added: '2026-12-09' },
+    { id: 's-morgansteel', name: 'Morgan Steel', category: 'Steel / structural & merchant bar', website: 'morgansteel.com',
+      contact: '', phone: '(901) 774-7555', email: 'info@morgansteel.net', address: '1235 Riverside Blvd., Memphis, TN 38106', account: '', terms: '', status: '',
+      notes: 'His frame steel supplier. Stocks merchant bar, structural, tube & pipe, flat rolled. No published prices, so call for a quote. 3% surcharge on credit cards since May 1, 2024; pay another way to avoid it.', added: '2026-12-10' }
   ]
 };
 

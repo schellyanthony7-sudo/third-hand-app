@@ -225,6 +225,18 @@ function migrate() {
     }
     S.settings.autoRestylersLoaded = AUTO_VER;
   }
+  // Morgan Steel card (added v1.9.3): once. Appends at the end only when no matching card exists.
+  // Never removes, renames, reorders, or edits any existing wholesaler card.
+  const MS_VER = '2026-12-10-morgansteel';
+  if (S.settings.morganSteelLoaded !== MS_VER) {
+    if (!Array.isArray(S.suppliers)) S.suppliers = [];
+    if (!S.suppliers.some(s => /morgan\s*steel/i.test(s.name || '') || s.id === 's-morgansteel')) {
+      S.suppliers.push({ id: 's-morgansteel', name: 'Morgan Steel', category: 'Steel / structural & merchant bar', website: 'morgansteel.com',
+        contact: '', phone: '(901) 774-7555', email: 'info@morgansteel.net', address: '1235 Riverside Blvd., Memphis, TN 38106', account: '', terms: '', status: '',
+        notes: 'His frame steel supplier. Stocks merchant bar, structural, tube & pipe, flat rolled. No published prices, so call for a quote. 3% surcharge on credit cards since May 1, 2024; pay another way to avoid it.', added: '2026-12-10' });
+    }
+    S.settings.morganSteelLoaded = MS_VER;
+  }
   // jobType on estimates is optional (repair | build). Missing means Unsorted.
   // Never write it onto existing records here — the owner tags them in the app.
 }

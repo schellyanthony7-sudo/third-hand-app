@@ -1,6 +1,6 @@
 // Third Hand service worker — offline app shell.
 // Bump VERSION on every app update so phones pick up the new files.
-const VERSION = 'th-v1.9.2';
+const VERSION = 'th-v1.9.3';
 // Card reader (v1.9.0): big files, cached on first scan in their own cache so app updates don't re-download them.
 const OCR_CACHE = 'th-ocr-tess7-eng1';
 const SHELL = [
