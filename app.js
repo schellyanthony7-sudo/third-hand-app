@@ -495,7 +495,7 @@ const COLL = {
     badge: r => isLow(r) ? ['low', 'Low'] : ['ok', 'OK'], sort: (a, b) => (isLow(b) - isLow(a)) || a.name.localeCompare(b.name) },
   receipts: { label: 'Receipts', one: 'Receipt', icon: '🧾',
     fields: [{ k: 'vendor', l: 'Vendor', req: 1 }, { k: 'amount', l: 'Amount ($)', t: 'number' }, { k: 'date', l: 'Date', t: 'date', d: today }, { k: 'category', l: 'Category', t: 'select', o: () => opts(['Materials', 'Tools', 'Consumables', 'Fuel', 'Parts', 'Office', 'Equipment', 'Other']), d: 'Materials' }, { k: 'note', l: 'Note', t: 'textarea' }],
-    title: r => r.vendor, sub: r => [fmtDate(r.date), r.category, r.note].filter(Boolean).join(' · '), right: r => money(r.amount), sort: (a, b) => (b.date || '').localeCompare(a.date || '') },
+    title: r => r.vendor, sub: r => [fmtDate(r.date), r.category, r.note].filter(Boolean).join(' · '), right: r => money(r.amount), badge: r => r.source === RECEIPT_IMPORT_SOURCE ? ['accent', 'Email'] : null, sort: (a, b) => (b.date || '').localeCompare(a.date || '') },
   mileage: { label: 'Mileage', one: 'Trip', icon: '🚚',
     fields: [{ k: 'date', l: 'Date', t: 'date', d: today }, { k: 'purpose', l: 'Purpose / where', req: 1 }, { k: 'odoStart', l: 'Odometer start', t: 'number' }, { k: 'odoEnd', l: 'Odometer end', t: 'number' }, { k: 'notes', l: 'Notes', t: 'textarea' }],
     title: r => r.purpose, sub: r => `${fmtDate(r.date)} · ${fmtN(num(r.odoStart))} → ${fmtN(num(r.odoEnd))}`, right: r => fmtN(miles(r)) + ' mi',
@@ -553,7 +553,7 @@ function tabFor(p, a, b, qs) {
   if (p === 'vinsheet') return 'build';
   if (p === 'print' || p === 'invoice') return estTab(a, qs);
   if (p === 'binder') return binderSide(a || '1');
-  if (p === 'settings' || p === 'backup') return 'business';
+  if (p === 'settings' || p === 'backup' || p === 'importreceipts') return 'business';
   return 'home';
 }
 let CUR = {};
@@ -584,6 +584,7 @@ async function route() {
     else if (p === 'binder') html = pageBinder(a || '1', b);
     else if (p === 'settings') html = pageSettings();
     else if (p === 'backup') html = pageBackup();
+    else if (p === 'importreceipts') html = pageImportReceipts();
     else if (p === 'print') html = pagePrint(a);
     else if (p === 'invoice') html = await pageInvoice(a);
     else if (p === 'vinsheet') html = pageVinSheet(a);
@@ -615,6 +616,7 @@ const SIDES = {
   business: { icon: '📒', title: 'Business', nav: 'Business', blurb: 'Money, sales, compliance, the rolodex and shop notes', items: () => [
     ['#/edit/receipts/new', '🧾', 'Add receipt', 'File an expense with an optional photo', ''],
     ['#/list/receipts', '📁', 'Expenses & receipts', 'Expenses with photos', S.receipts.length],
+    ['#/importreceipts', '📧', 'Import receipts', 'Add receipts from an email import file', ''],
     ['#/list/mileage', '🚚', 'Log mileage', 'Odometer trips', S.mileage.length],
     ['#/list/sales', '🤝', 'Sales records', 'Buyer, MCO, bill of sale, history', S.sales.length],
     ['#/list/notes', '🗒️', 'Notes', 'General shop notes', S.notes.length],
@@ -790,7 +792,7 @@ function pageList(coll) {
     head = `<div class="seg" id="estTypeSeg">${[['all', 'All'], ['repair', 'Repair'], ['build', 'Builds'], ['unsorted', 'Unsorted']].map(([k, l]) => `<button data-t="${k}" class="${k === typ ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="seg" id="estSeg">${['all', 'draft', 'sent', 'approved'].map(s => `<button data-s="${s}" class="${s === 'all' ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`;
   }
-  if (coll === 'receipts') head = `<div class="card tight row"><div>Total filed</div><div style="text-align:right;font-weight:800">${money(S.receipts.reduce((a, r) => a + num(r.amount), 0))}</div></div>`;
+  if (coll === 'receipts') head = `<div class="card tight row"><div>Total filed</div><div style="text-align:right;font-weight:800">${money(S.receipts.reduce((a, r) => a + num(r.amount), 0))}</div></div><div class="btns"><a class="btn sec block" id="impRecBtn" href="#/importreceipts">📧 Import receipts</a></div>`;
   if (coll === 'mileage') head = `<div class="card tight row"><div>Total business miles</div><div style="text-align:right;font-weight:800">${fmtN(S.mileage.reduce((a, r) => a + miles(r), 0))}</div></div>`;
   if (coll === 'inventory') head = inventoryHead();
   const newHref = coll === 'estimates' && listType && listType !== 'unsorted' ? `#/edit/estimates/new?type=${listType}` : `#/edit/${coll}/new`;
@@ -832,6 +834,7 @@ function pageView(coll, id) {
     return `<dt>${esc(f.l.replace(/ \(.*\)/, ''))}</dt><dd>${v}</dd>`;
   }).join('');
   if (coll === 'estimates') kv = `<dt>Job type</dt><dd>${esc(jobTypeLabel(r))}</dd>` + kv;
+  if (coll === 'receipts' && r.source) kv += `<dt>Source</dt><dd>${esc(r.source)}</dd>`;
   let extra = '';
   if (c.calc) extra += `<div class="card">${c.calc(r)}</div>`;
   if (coll === 'estimates' && !jobTypeOf(r)) extra = `<div class="alert info" id="tagTypeBox">This estimate is <b>Unsorted</b> — it was saved before job types, or hasn't been tagged. Which kind of job is it?
@@ -1700,6 +1703,87 @@ function pageBackup() {
   <div class="card"><b>Spreadsheet exports (CSV)</b><div class="btns"><button class="btn sec" id="bSales">Sales</button><button class="btn sec" id="bVin">VIN ledger</button><button class="btn sec" id="bCust">Customers</button><button class="btn sec" id="bEst">Estimates</button></div></div>
   <div class="card"><b>Restore</b><div class="small muted">Pick a version-1 backup file. Restoring replaces all current records. The VIN serial counter never goes backwards.</div><div class="btns"><button class="btn sec block" id="bRestore">📂 Restore from backup file</button></div></div>
   <div class="card"><b>Start over</b><div class="btns"><button class="btn danger block" id="bReset">Erase & reload starting records</button></div></div>`;
+}
+
+/* ---------- receipt import (v1.9.2) ----------
+   Loads a receipts file the owner keeps off the public site (file picker, read on this phone only).
+   Additive only: never edits or deletes a receipt. Skips any importId already in the app.
+   Nothing is saved until Confirm. No receipt data lives in this code. */
+const RECEIPT_IMPORT_SOURCE = 'Email import';
+const RECEIPT_CATS = ['Materials', 'Tools', 'Consumables', 'Fuel', 'Parts', 'Office', 'Equipment', 'Other'];
+let IMPORT_PENDING = null;
+function parseReceiptImport(data) {
+  if (!data || data.type !== 'third-hand-receipt-import' || data.version !== 1 || !Array.isArray(data.receipts)) throw new Error('Not a Third Hand receipt import file');
+  const seen = new Set(), out = [];
+  for (const [i, x] of data.receipts.entries()) {
+    const iid = String((x && x.importId) || '').trim();
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(iid)) throw new Error(`Receipt ${i + 1} has no valid import id`);
+    if (seen.has(iid)) continue; seen.add(iid);
+    const vendor = String(x.vendor || '').trim(); if (!vendor) throw new Error(`Receipt ${i + 1} has no vendor`);
+    if (x.amount == null || !/\d/.test(String(x.amount))) throw new Error(`Receipt ${i + 1} has no amount`);
+    const amount = r2(num(x.amount));
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(x.date || '')) ? String(x.date) : '';
+    const category = RECEIPT_CATS.includes(x.category) ? x.category : 'Other';
+    const items = String(x.items || '').trim(), order = String(x.orderNumber || '').trim();
+    const note = [amount < 0 ? 'Refund / return' : '', items, order ? 'Order #: ' + order : ''].filter(Boolean).join('\n');
+    out.push({ importId: iid, vendor, amount, date, category, note });
+  }
+  return out;
+}
+function planReceiptImport(list) {
+  const have = new Set(S.receipts.map(r => r.importId).filter(Boolean));
+  const add = list.filter(x => !have.has(x.importId)), skip = list.length - add.length;
+  // Same date + vendor + amount as a receipt typed in by hand: flag it, never skip or change it on its own.
+  const key = r => [r.date || '', String(r.vendor || '').toLowerCase().replace(/[^a-z0-9]/g, ''), r2(num(r.amount)).toFixed(2)].join('|');
+  const typed = new Set(S.receipts.filter(r => !r.importId).map(key));
+  const vk = v => String(v || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const looks = new Set(add.filter(x => typed.has(key(x)) || S.receipts.some(r => !r.importId && r.date === x.date && r2(num(r.amount)) === x.amount && (vk(x.vendor).startsWith(vk(r.vendor)) || vk(r.vendor).startsWith(vk(x.vendor))))).map(x => x.importId));
+  return { add, skip, looks };
+}
+function pageImportReceipts() {
+  setTop('Import receipts', '#/list/receipts'); IMPORT_PENDING = null;
+  CUR.after = () => {
+    $('#impPick').onclick = () => {
+      const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json,.json'; i.id = 'impFile'; i.style.display = 'none';
+      document.body.appendChild(i);
+      i.onchange = async () => {
+        try { const list = parseReceiptImport(JSON.parse(await i.files[0].text())); IMPORT_PENDING = { ...planReceiptImport(list), total: list.length, file: i.files[0].name }; drawImportPreview(); }
+        catch (e) { IMPORT_PENDING = null; $('#impBox').innerHTML = `<div class="alert bad">Can't read that file: ${esc(e.message)}. Nothing was changed.</div>`; }
+        finally { i.remove(); }
+      };
+      i.click();
+    };
+  };
+  return `<div class="card"><b>Add receipts from an import file</b><div class="small muted" style="margin-top:6px">Pick the receipts file (.json) saved on this phone. You'll see a preview first. Nothing is saved until you tap Confirm.</div>
+    <div class="small muted" style="margin-top:6px">Adds new receipts only. It never changes or deletes a receipt you already have, and it skips any receipt that was already imported.</div>
+    <div class="btns"><button type="button" class="btn block" id="impPick">📂 Choose import file</button></div></div><div id="impBox"></div>`;
+}
+function drawImportPreview() {
+  const P = IMPORT_PENDING; if (!P) return;
+  const chosen = () => P.add.filter(x => !P.drop || !P.drop.has(x.importId));
+  P.drop = P.drop || new Set();
+  const render = () => {
+    const sel = chosen(), tot = r2(sel.reduce((a, x) => a + x.amount, 0));
+    const rows = P.add.map(x => `<div class="item" style="cursor:default">${P.looks.has(x.importId) ? `<input type="checkbox" class="impKeep" data-iid="${esc(x.importId)}" ${P.drop.has(x.importId) ? '' : 'checked'} aria-label="Add this one" style="width:22px;height:22px;flex:none">` : ''}<div class="grow"><div class="t">${esc(x.vendor)}</div><div class="s">${esc([fmtDate(x.date), x.category].filter(Boolean).join(' · '))}</div></div>${P.looks.has(x.importId) ? '<span class="badge sent">Check</span>' : ''}<span class="right">${esc(money(x.amount))}</span></div>`).join('');
+    $('#impBox').innerHTML = P.add.length ? `<div class="card" id="impPreview"><b>Preview</b><div class="small muted">${esc(P.file)}</div>
+      <div class="row" style="margin-top:8px"><div>New receipts to add</div><div style="text-align:right;font-weight:800" id="impCount">${sel.length}</div></div>
+      <div class="row"><div>Total</div><div style="text-align:right;font-weight:800" id="impTotal">${money(tot)}</div></div>
+      <div class="row"><div>Already in the app (skipped)</div><div style="text-align:right;font-weight:800" id="impSkip">${P.skip}</div></div><div class="small muted" style="margin-top:6px">Check the list, then tap Confirm at the bottom.</div></div>
+      ${P.looks.size ? `<div class="alert warn">${P.looks.size} look${P.looks.size === 1 ? 's' : ''} like a receipt you typed in by hand (same date, vendor and amount), marked <b>Check</b>. Untick it to leave it out.</div>` : ''}
+      <div class="list">${rows}</div>
+      <div class="btns"><button type="button" class="btn sec" id="impCancel">Cancel</button><button type="button" class="btn" id="impConfirm" ${sel.length ? '' : 'disabled'}>✅ Confirm &amp; add ${sel.length}</button></div>`
+      : `<div class="card" id="impPreview"><b>Nothing new to add</b><div class="small muted" style="margin-top:6px">All ${P.total} receipts in this file are already in the app. Nothing was changed.</div><div class="row" style="margin-top:8px"><div>Already in the app (skipped)</div><div style="text-align:right;font-weight:800" id="impSkip">${P.skip}</div></div><div class="row"><div>New receipts to add</div><div style="text-align:right;font-weight:800" id="impCount">0</div></div></div><div class="btns"><a class="btn sec block" href="#/list/receipts">Back to receipts</a></div>`;
+    $$('.impKeep').forEach(cb => cb.onchange = () => { if (cb.checked) P.drop.delete(cb.dataset.iid); else P.drop.add(cb.dataset.iid); render(); });
+    const cn = $('#impCancel'); if (cn) cn.onclick = () => { IMPORT_PENDING = null; $('#impBox').innerHTML = '<div class="alert info">Import canceled. Nothing was saved.</div>'; };
+    const cf = $('#impConfirm'); if (cf) cf.onclick = async () => {
+      cf.disabled = true;
+      const have = new Set(S.receipts.map(r => r.importId).filter(Boolean));
+      const recs = chosen().filter(x => !have.has(x.importId)).map(x => ({ id: uid('r'), created: today(), vendor: x.vendor, amount: x.amount, date: x.date, category: x.category, note: x.note, source: RECEIPT_IMPORT_SOURCE, importId: x.importId }));
+      S.receipts.push(...recs); await save(); IMPORT_PENDING = null;
+      toast(`Added ${recs.length} receipt${recs.length === 1 ? '' : 's'} (${money(r2(recs.reduce((a, r) => a + r.amount, 0)))})`, 4000); go('#/list/receipts');
+    };
+  };
+  render();
 }
 
 /* ---------- boot ---------- */
