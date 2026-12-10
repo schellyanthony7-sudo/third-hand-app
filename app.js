@@ -616,7 +616,6 @@ const SIDES = {
   business: { icon: '📒', title: 'Business', nav: 'Business', blurb: 'Money, sales, compliance, the rolodex and shop notes', items: () => [
     ['#/edit/receipts/new', '🧾', 'Add receipt', 'File an expense with an optional photo', ''],
     ['#/list/receipts', '📁', 'Expenses & receipts', 'Expenses with photos', S.receipts.length],
-    ['#/importreceipts', '📧', 'Import receipts', 'Add receipts from an email import file', ''],
     ['#/list/mileage', '🚚', 'Log mileage', 'Odometer trips', S.mileage.length],
     ['#/list/sales', '🤝', 'Sales records', 'Buyer, MCO, bill of sale, history', S.sales.length],
     ['#/list/notes', '🗒️', 'Notes', 'General shop notes', S.notes.length],
@@ -792,7 +791,7 @@ function pageList(coll) {
     head = `<div class="seg" id="estTypeSeg">${[['all', 'All'], ['repair', 'Repair'], ['build', 'Builds'], ['unsorted', 'Unsorted']].map(([k, l]) => `<button data-t="${k}" class="${k === typ ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="seg" id="estSeg">${['all', 'draft', 'sent', 'approved'].map(s => `<button data-s="${s}" class="${s === 'all' ? 'on' : ''}">${s[0].toUpperCase() + s.slice(1)}</button>`).join('')}</div>`;
   }
-  if (coll === 'receipts') head = `<div class="card tight row"><div>Total filed</div><div style="text-align:right;font-weight:800">${money(S.receipts.reduce((a, r) => a + num(r.amount), 0))}</div></div><div class="btns"><a class="btn sec block" id="impRecBtn" href="#/importreceipts">📧 Import receipts</a></div>`;
+  if (coll === 'receipts') head = `<div class="card tight row"><div>Total filed</div><div style="text-align:right;font-weight:800">${money(S.receipts.reduce((a, r) => a + num(r.amount), 0))}</div></div>`;
   if (coll === 'mileage') head = `<div class="card tight row"><div>Total business miles</div><div style="text-align:right;font-weight:800">${fmtN(S.mileage.reduce((a, r) => a + miles(r), 0))}</div></div>`;
   if (coll === 'inventory') head = inventoryHead();
   const newHref = coll === 'estimates' && listType && listType !== 'unsorted' ? `#/edit/estimates/new?type=${listType}` : `#/edit/${coll}/new`;
@@ -921,7 +920,8 @@ function pageEdit(coll, id) {
       await save(); toast('Saved'); location.replace(`#/view/${coll}/${rec.id}`);
     };
   };
-  return `<form id="editForm" class="card" novalidate>${pre}${c.fields.map(f => fieldHTML(f, val(f))).join('')}${extraBtn}${calcBox}${coll === 'receipts' ? receiptPhotoFormHTML(isNew ? {} : r) : ''}<div class="btns"><button type="button" class="btn sec" onclick="history.back()">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
+  const impTop = (coll === 'receipts' && isNew) ? `<div class="card" id="impEntry"><a class="btn sec block" id="impRecBtn" href="#/importreceipts">📧 Import receipts from email</a></div>` : '';
+  return `${impTop}<form id="editForm" class="card" novalidate>${pre}${c.fields.map(f => fieldHTML(f, val(f))).join('')}${extraBtn}${calcBox}${coll === 'receipts' ? receiptPhotoFormHTML(isNew ? {} : r) : ''}<div class="btns"><button type="button" class="btn sec" onclick="history.back()">Cancel</button><button class="btn" type="submit">Save</button></div></form>`;
 }
 
 /* ---------- business-card scanner (Shop Rolodex / Wholesalers, v1.9.0) ----------
@@ -1741,7 +1741,7 @@ function planReceiptImport(list) {
   return { add, skip, looks };
 }
 function pageImportReceipts() {
-  setTop('Import receipts', '#/list/receipts'); IMPORT_PENDING = null;
+  setTop('Import receipts', '#/edit/receipts/new'); IMPORT_PENDING = null;
   CUR.after = () => {
     $('#impPick').onclick = () => {
       const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json,.json'; i.id = 'impFile'; i.style.display = 'none';
